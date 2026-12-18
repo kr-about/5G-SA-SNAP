@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0A0C11</color>
+    <color name="surface">#12161E</color>
+    <color name="panel">#11151D</color>
+    <color name="stroke">#252B37</color>
+    <color name="text_primary">#F2F4F7</color>
+    <color name="muted">#8A93A3</color>
+    <color name="accent">#C8FF3D</color>
+    <color name="launcher_bg">#0B0D12</color>
+</resources>
