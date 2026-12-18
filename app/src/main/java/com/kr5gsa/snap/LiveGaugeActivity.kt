@@ -1,12 +1,21 @@
 package com.kr5gsa.snap
 
+import android.Manifest
 import android.animation.ValueAnimator
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -28,27 +37,35 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Reels / Shorts 용 실시간 게이지 모드 (v0.4.0).
+ * Reels / Shorts 용 실시간 게이지 모드 (v0.5.0).
  *
  * A dark, full-screen "studio" gauge designed to be screen-recorded for 30 s+:
  *  - huge animated Mbps readout (3-second sliding-window throughput, refreshed every 250 ms)
- *  - latency / jitter, 5G SA / NSA badge, current location, live timestamp and KT hashtag watermark
+ *  - latency / jitter, 5G SA / NSA badge, congestion level, location, live timestamp and KT hashtag watermark
  *  - real-time scrolling speed graph ([SpeedGraphView])
- *  - 측정 시작 / 중지 button at the bottom.
+ *  - 측정 시작 / 중지 button at the bottom
+ *
+ * v0.5.0: `▶ 측정 시작`을 누르면 MediaProjection 동의를 받은 뒤 [ScreenRecordService]가 화면을 자동 녹화하고
+ * `● REC 00:00` 타이머를 표시합니다(30초 달성 시 `30초+ 달성` 강조). `■ 측정 중지` 또는 onStop 시 녹화를
+ * 종료해 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장합니다.
  */
 class LiveGaugeActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_LOCATION = "extra_location"
         const val EXTRA_HASHTAGS = "extra_hashtags"
+        const val EXTRA_CONGESTION = "extra_congestion"
 
         private const val PING_INTERVAL_MS = 3_000L
         private const val STOP_COLOR = 0xFFFF5A3C.toInt()
+        private const val REC_COLOR = 0xFFFF5A3C.toInt()
         private const val INK = 0xFF0B0D10.toInt()
+        private const val REC_GOAL_SEC = 30
     }
 
     private lateinit var tvLive: TextView
     private lateinit var tvGaugeBadge: TextView
+    private lateinit var tvRec: TextView
     private lateinit var tvMbps: TextView
     private lateinit var tvPeak: TextView
     private lateinit var speedGraph: SpeedGraphView
@@ -56,11 +73,14 @@ class LiveGaugeActivity : AppCompatActivity() {
     private lateinit var tvJitter: TextView
     private lateinit var tvElapsed: TextView
     private lateinit var tvLocation: TextView
+    private lateinit var tvCongestion: TextView
     private lateinit var tvClock: TextView
     private lateinit var tvWatermark: TextView
     private lateinit var btnStartStop: MaterialButton
 
     private var running = false
+    private var recordingActive = false
+    private var recStartedElapsedMs = 0L
     private var downloadJob: Job? = null
     private var pingJob: Job? = null
     private var clockJob: Job? = null
@@ -73,6 +93,31 @@ class LiveGaugeActivity : AppCompatActivity() {
     private val recentRtts = ArrayList<Double>()
     private val recentJitters = ArrayList<Double>()
     private var prevRtt: Double? = null
+
+    // ------------------------------------------------------------ launchers
+
+    /** 화면 녹화(MediaProjection) 사용자 동의 결과 */
+    private val mediaProjectionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (result.resultCode == Activity.RESULT_OK && data != null) {
+                startGaugeWithRecording(result.resultCode, data)
+            } else {
+                toast("화면 녹화 권한이 없어 측정만 진행합니다")
+                startGaugeInternal(record = false)
+            }
+        }
+
+    /** API 26~28에서만 필요한 WRITE_EXTERNAL_STORAGE 권한 */
+    private val legacyStoragePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                requestScreenCapture()
+            } else {
+                toast("저장 권한이 없어 화면 녹화 없이 측정만 진행합니다")
+                startGaugeInternal(record = false)
+            }
+        }
 
     // ------------------------------------------------------------ lifecycle
 
@@ -87,8 +132,10 @@ class LiveGaugeActivity : AppCompatActivity() {
 
         tvWatermark.text = hashtagsText()
         showLocation(intent.getStringExtra(EXTRA_LOCATION).orEmpty().trim())
+        showCongestion(intent.getStringExtra(EXTRA_CONGESTION).orEmpty().trim())
         tvMbps.text = "0"
-        tvPeak.text = " · 최고 0 Mbps"
+        tvPeak.text = "최고 0 Mbps"
+        tvRec.visibility = View.GONE
 
         btnStartStop.setOnClickListener { toggleGauge() }
         findViewById<View>(R.id.btnGaugeClose).setOnClickListener { finish() }
@@ -103,10 +150,19 @@ class LiveGaugeActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         if (running) stopGauge()
+        if (recordingActive) {
+            recordingActive = false
+            tvRec.visibility = View.GONE
+            ScreenRecordService.stop(this)
+        }
     }
 
     override fun onDestroy() {
         running = false
+        if (recordingActive) {
+            recordingActive = false
+            ScreenRecordService.stop(this)
+        }
         downloadJob?.cancel()
         pingJob?.cancel()
         clockJob?.cancel()
@@ -120,6 +176,7 @@ class LiveGaugeActivity : AppCompatActivity() {
     private fun bindViews() {
         tvLive = findViewById(R.id.tvLive)
         tvGaugeBadge = findViewById(R.id.tvGaugeBadge)
+        tvRec = findViewById(R.id.tvRec)
         tvMbps = findViewById(R.id.tvMbps)
         tvPeak = findViewById(R.id.tvPeak)
         speedGraph = findViewById(R.id.speedGraph)
@@ -127,6 +184,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         tvJitter = findViewById(R.id.tvJitter)
         tvElapsed = findViewById(R.id.tvElapsed)
         tvLocation = findViewById(R.id.tvLocation)
+        tvCongestion = findViewById(R.id.tvCongestion)
         tvClock = findViewById(R.id.tvClock)
         tvWatermark = findViewById(R.id.tvWatermark)
         btnStartStop = findViewById(R.id.btnGaugeStartStop)
@@ -183,6 +241,17 @@ class LiveGaugeActivity : AppCompatActivity() {
         }
     }
 
+    private fun showCongestion(label: String) {
+        if (label.isBlank()) {
+            tvCongestion.visibility = View.GONE
+            return
+        }
+        tvCongestion.text = "👥 $label"
+        val level = CongestionLevel.values().firstOrNull { it.label == label }
+        if (level != null) tvCongestion.setTextColor(level.color)
+        tvCongestion.visibility = View.VISIBLE
+    }
+
     private fun startClock() {
         clockJob = lifecycleScope.launch {
             val clockFormat = SimpleDateFormat("yyyy.MM.dd (E) HH:mm:ss", Locale.KOREA)
@@ -194,20 +263,87 @@ class LiveGaugeActivity : AppCompatActivity() {
                     ContextCompat.getColor(this@LiveGaugeActivity, if (net.is5g) R.color.accent else R.color.muted)
                 )
                 tvElapsed.text = formatElapsed(elapsedSec)
+                updateRecTimer()
                 delay(500L)
             }
+        }
+    }
+
+    private fun updateRecTimer() {
+        if (!recordingActive) return
+        val sec = ((SystemClock.elapsedRealtime() - recStartedElapsedMs) / 1000L)
+            .toInt().coerceAtLeast(0)
+        val mmss = formatElapsed(sec.toDouble())
+        if (sec >= REC_GOAL_SEC) {
+            tvRec.text = "● REC $mmss · 30초+ 달성"
+            tvRec.setTextColor(ContextCompat.getColor(this, R.color.accent))
+        } else {
+            tvRec.text = "● REC $mmss"
+            tvRec.setTextColor(REC_COLOR)
         }
     }
 
     // ------------------------------------------------------------ gauge start / stop
 
     private fun toggleGauge() {
-        if (running) stopGauge() else startGauge()
+        if (running) stopGauge() else startGaugeFlow()
     }
 
-    private fun startGauge() {
+    /**
+     * 측정 시작 → (API 26~28 저장 권한) → 화면 녹화 동의(createScreenCaptureIntent) →
+     * ScreenRecordService 시작 + 게이지 시작. 동의를 취소하면 녹화 없이 측정만 진행합니다.
+     */
+    private fun startGaugeFlow() {
+        if (running) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        requestScreenCapture()
+    }
+
+    private fun requestScreenCapture() {
+        try {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            // Android 14+: 화면 녹화 세션마다 사용자 동의(createScreenCaptureIntent)가 필요합니다.
+            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } catch (t: Throwable) {
+            toast("화면 녹화를 시작할 수 없어 측정만 진행합니다")
+            startGaugeInternal(record = false)
+        }
+    }
+
+    private fun startGaugeWithRecording(resultCode: Int, data: Intent) {
+        try {
+            val serviceIntent = Intent(this, ScreenRecordService::class.java).apply {
+                action = ScreenRecordService.ACTION_START
+                putExtra(ScreenRecordService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(ScreenRecordService.EXTRA_RESULT_DATA, data)
+            }
+            ContextCompat.startForegroundService(this, serviceIntent)
+            recordingActive = true
+            recStartedElapsedMs = SystemClock.elapsedRealtime()
+            tvRec.visibility = View.VISIBLE
+            tvRec.text = "● REC 00:00"
+            tvRec.setTextColor(REC_COLOR)
+        } catch (t: Throwable) {
+            recordingActive = false
+            tvRec.visibility = View.GONE
+            toast("화면 녹화를 시작하지 못해 측정만 진행합니다")
+        }
+        startGaugeInternal(record = true)
+    }
+
+    private fun startGaugeInternal(record: Boolean) {
         if (running) return
         running = true
+        if (!record) {
+            recordingActive = false
+            tvRec.visibility = View.GONE
+        }
         displayedMbps = 0f
         peakMbps = 0f
         elapsedSec = 0.0
@@ -216,7 +352,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         prevRtt = null
         speedGraph.reset()
         tvMbps.text = "0"
-        tvPeak.text = " · 최고 0 Mbps"
+        tvPeak.text = "최고 0 Mbps"
         tvLatency.text = "… ms"
         tvJitter.text = "… ms"
         tvElapsed.text = "00:00"
@@ -233,7 +369,7 @@ class LiveGaugeActivity : AppCompatActivity() {
                     if (sample.mbps > peakMbps) peakMbps = sample.mbps.toFloat()
                     speedGraph.addSample(sample.mbps.toFloat())
                     animateValue(sample.mbps)
-                    tvPeak.text = String.format(Locale.US, " · 최고 %.0f Mbps", peakMbps)
+                    tvPeak.text = String.format(Locale.US, "최고 %.0f Mbps", peakMbps)
                     tvElapsed.text = formatElapsed(sample.elapsedSec)
                 }
             } catch (c: CancellationException) {
@@ -275,6 +411,11 @@ class LiveGaugeActivity : AppCompatActivity() {
         valueAnimator?.cancel()
         valueAnimator = null
         stopPulse()
+        if (recordingActive) {
+            recordingActive = false
+            tvRec.visibility = View.GONE
+            ScreenRecordService.stop(this)
+        }
         btnStartStop.text = "▶  측정 시작"
         btnStartStop.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
         btnStartStop.setTextColor(INK)
@@ -338,5 +479,9 @@ class LiveGaugeActivity : AppCompatActivity() {
     private fun formatElapsed(sec: Double): String {
         val total = sec.toInt().coerceAtLeast(0)
         return String.format(Locale.US, "%02d:%02d", total / 60, total % 60)
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }

@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -16,12 +17,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -33,6 +34,14 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -46,6 +55,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,7 +70,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "5GSASnap"
         const val PREFS_NAME = "sa_snap_prefs"
-        private const val KEY_GUIDE_SEEN = "usage_guide_seen_v2"
+        private const val KEY_GUIDE_SEEN = "usage_guide_seen_v3"
         const val KEY_HASHTAGS = "mission_hashtags"
         private const val KEY_MENTION = "mission_mention"
         const val DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
@@ -67,8 +78,13 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_VISITED_SPOTS = "visited_spots_v1"
         private const val KEY_PHOTO_DATE = "photo_count_date"
         private const val KEY_PHOTO_COUNT = "photo_count"
+        private const val KEY_VIDEO_DATE = "video_count_date"
+        private const val KEY_VIDEO_COUNT = "video_count"
+        private const val KEY_CONGESTION = "congestion_level"
         private const val INSTA_PHOTO_GOAL = 3
         private const val BLOG_PHOTO_GOAL = 8
+        private const val REC_COLOR = 0xFFFF5A3C.toInt()
+        private const val REC_GOAL_SEC = 30
 
         /** KT 5G SA 네트워크 슬라이싱 체험단 지정 장소 20곳 (전단지 기준) */
         val MISSION_SPOTS = listOf(
@@ -110,23 +126,29 @@ class MainActivity : AppCompatActivity() {
         YOUTUBE("유튜브", "com.google.android.youtube", "체험 장면 촬영 · 쇼츠 또는 가로형 영상 30초+")
     }
 
+    private enum class CaptureMode { PHOTO, VIDEO }
+
     // Views
     private lateinit var previewCard: MaterialCardView
     private lateinit var cameraPreview: PreviewView
     private lateinit var photoPreview: ImageView
     private lateinit var hudOverlay: HudOverlayView
     private lateinit var previewHint: TextView
+    private lateinit var videoRecBadge: TextView
     private lateinit var btnCapture: MaterialButton
     private lateinit var btnGallery: MaterialButton
     private lateinit var btnBackToCamera: TextView
+    private lateinit var textVideoModeHint: TextView
+    private lateinit var chipGroupCaptureMode: ChipGroup
     private lateinit var networkBadge: TextView
     private lateinit var networkStatus: TextView
     private lateinit var networkDetail: TextView
     private lateinit var btnRefreshNetwork: TextView
-    private lateinit var chipGroupSlicing: ChipGroup
+    private lateinit var chipGroupCongestion: ChipGroup
+    private lateinit var textCongestionDesc: TextView
     private lateinit var chipGroupStyle: ChipGroup
-    private lateinit var slicingDesc: TextView
     private lateinit var editTagline: EditText
+    private lateinit var saveHint: TextView
     private lateinit var btnMeasure: MaterialButton
     private lateinit var measureProgress: ProgressBar
     private lateinit var measureStatus: TextView
@@ -139,7 +161,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSave: MaterialButton
     private lateinit var btnShare: MaterialButton
     private lateinit var btnGuide: TextView
-    private lateinit var slicingExplain: TextView
     private lateinit var editHashtags: EditText
     private lateinit var editMention: EditText
     private lateinit var textSpotSummary: TextView
@@ -151,7 +172,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleMission: TextView
     private lateinit var missionPanel: View
     private lateinit var missionText: TextView
-    private lateinit var btnCollage: MaterialButton
     private lateinit var btnLiveGauge: MaterialButton
     private lateinit var textPhotoCount: TextView
     private lateinit var btnResetPhotoCount: TextView
@@ -170,11 +190,18 @@ class MainActivity : AppCompatActivity() {
     private var locationJob: Job? = null
     private var saveJob: Job? = null
     private var pendingSaveAfterPermission = false
-    private var pendingCollageAfterPermission: Bitmap? = null
-    private var collageStep = 0
-    private var collageBefore: Bitmap? = null
+    private var pendingRecordAfterStoragePermission = false
+    private var pendingStartAfterAudioPermission = false
 
-    private var compareLabel: CompareLabel = CompareLabel.SA_SLICING
+    // CameraX video recording (YouTube / Reels mode)
+    private var captureMode: CaptureMode = CaptureMode.PHOTO
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    private var videoRecStartedMs = 0L
+    private var videoTimerJob: Job? = null
+    private var recordedVideoUri: Uri? = null
+
+    private var congestion: CongestionLevel = CongestionLevel.QUIET
     private var missionExpanded = false
     private var hudStyle: HudStyle = HudStyle.NRC_BOLD
     private var network: NetworkMonitor.Snapshot =
@@ -194,26 +221,23 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) loadGalleryImage(uri)
         }
 
-    private val collageLauncher =
-        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri != null) {
-                onCollagePicked(uri)
-            } else {
-                collageStep = 0
-                collageBefore = null
-            }
-        }
-
     private val storagePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (pendingSaveAfterPermission) {
                 pendingSaveAfterPermission = false
                 if (granted) saveCurrent() else toast("저장 권한이 없어 갤러리에 저장할 수 없습니다")
             }
-            val collage = pendingCollageAfterPermission
-            if (collage != null) {
-                pendingCollageAfterPermission = null
-                if (granted) doSaveCollage(collage) else toast("저장 권한이 없어 갤러리에 저장할 수 없습니다")
+            if (pendingRecordAfterStoragePermission) {
+                pendingRecordAfterStoragePermission = false
+                if (granted) startVideoRecordingFlow() else toast("저장 권한이 없어 동영상을 저장할 수 없어요")
+            }
+        }
+
+    private val audioPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            if (pendingStartAfterAudioPermission) {
+                pendingStartAfterAudioPermission = false
+                startVideoRecording()
             }
         }
 
@@ -242,9 +266,9 @@ class MainActivity : AppCompatActivity() {
 
         timestamp = nowStamp()
         textTimestamp.text = "촬영 시각  ·  $timestamp"
-        editTagline.setText(compareLabel.tag)
-        slicingDesc.text = "${compareLabel.chip}  ·  ${compareLabel.tag}"
-        slicingExplain.text = HudRenderer.COMPARE_EXPLANATION
+        editTagline.setText(DEFAULT_TAGLINE)
+        updateCongestionDesc()
+        updateCaptureModeUi()
 
         refreshNetwork()
         updateHud()
@@ -259,10 +283,18 @@ class MainActivity : AppCompatActivity() {
         updateSpotButton()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (recording != null) stopVideoRecording()
+    }
+
     override fun onDestroy() {
         measureJob?.cancel()
         locationJob?.cancel()
         saveJob?.cancel()
+        videoTimerJob?.cancel()
+        recording?.stop()
+        recording = null
         window.decorView.removeCallbacks(timestampTicker)
         cameraProvider?.unbindAll()
         NetworkMonitor.stop()
@@ -277,17 +309,21 @@ class MainActivity : AppCompatActivity() {
         photoPreview = findViewById(R.id.photoPreview)
         hudOverlay = findViewById(R.id.hudOverlay)
         previewHint = findViewById(R.id.previewHint)
+        videoRecBadge = findViewById(R.id.videoRecBadge)
         btnCapture = findViewById(R.id.btnCapture)
         btnGallery = findViewById(R.id.btnGallery)
         btnBackToCamera = findViewById(R.id.btnBackToCamera)
+        textVideoModeHint = findViewById(R.id.textVideoModeHint)
+        chipGroupCaptureMode = findViewById(R.id.chipGroupCaptureMode)
         networkBadge = findViewById(R.id.networkBadge)
         networkStatus = findViewById(R.id.networkStatus)
         networkDetail = findViewById(R.id.networkDetail)
         btnRefreshNetwork = findViewById(R.id.btnRefreshNetwork)
-        chipGroupSlicing = findViewById(R.id.chipGroupSlicing)
+        chipGroupCongestion = findViewById(R.id.chipGroupCongestion)
+        textCongestionDesc = findViewById(R.id.textCongestionDesc)
         chipGroupStyle = findViewById(R.id.chipGroupStyle)
-        slicingDesc = findViewById(R.id.slicingDesc)
         editTagline = findViewById(R.id.editTagline)
+        saveHint = findViewById(R.id.saveHint)
         btnMeasure = findViewById(R.id.btnMeasure)
         measureProgress = findViewById(R.id.measureProgress)
         measureStatus = findViewById(R.id.measureStatus)
@@ -300,7 +336,6 @@ class MainActivity : AppCompatActivity() {
         btnSave = findViewById(R.id.btnSave)
         btnShare = findViewById(R.id.btnShare)
         btnGuide = findViewById(R.id.btnGuide)
-        slicingExplain = findViewById(R.id.slicingExplain)
         editHashtags = findViewById(R.id.editHashtags)
         editMention = findViewById(R.id.editMention)
         textSpotSummary = findViewById(R.id.textSpotSummary)
@@ -312,7 +347,6 @@ class MainActivity : AppCompatActivity() {
         btnToggleMission = findViewById(R.id.btnToggleMission)
         missionPanel = findViewById(R.id.missionPanel)
         missionText = findViewById(R.id.missionText)
-        btnCollage = findViewById(R.id.btnCollage)
         btnLiveGauge = findViewById(R.id.btnLiveGauge)
         textPhotoCount = findViewById(R.id.textPhotoCount)
         btnResetPhotoCount = findViewById(R.id.btnResetPhotoCount)
@@ -335,16 +369,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupChips() {
-        chipGroupSlicing.setOnCheckedStateChangeListener { _, checkedIds ->
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        congestion = runCatching {
+            CongestionLevel.valueOf(
+                prefs.getString(KEY_CONGESTION, CongestionLevel.QUIET.name) ?: CongestionLevel.QUIET.name
+            )
+        }.getOrDefault(CongestionLevel.QUIET)
+        chipGroupCongestion.check(congestionChipId(congestion))
+        chipGroupCongestion.setOnCheckedStateChangeListener { _, checkedIds ->
             val id: Int = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            compareLabel = when (id) {
-                R.id.chipNsaCompare -> CompareLabel.NSA_COMPARE
-                else -> CompareLabel.SA_SLICING
+            congestion = when (id) {
+                R.id.chipCongestionNormal -> CongestionLevel.NORMAL
+                R.id.chipCongestionBusy -> CongestionLevel.BUSY
+                R.id.chipCongestionVeryBusy -> CongestionLevel.VERY_BUSY
+                else -> CongestionLevel.QUIET
             }
-            slicingDesc.text = "${compareLabel.chip}  ·  ${compareLabel.tag}"
-            slicingExplain.text = HudRenderer.COMPARE_EXPLANATION
-            editTagline.setText(compareLabel.tag)
+            prefs.edit().putString(KEY_CONGESTION, congestion.name).apply()
+            updateCongestionDesc()
             updateHud()
+        }
+
+        chipGroupCaptureMode.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (recording != null) return@setOnCheckedStateChangeListener
+            val id: Int = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val mode = if (id == R.id.chipModeVideo) CaptureMode.VIDEO else CaptureMode.PHOTO
+            if (mode != captureMode) switchCaptureMode(mode)
         }
 
         chipGroupStyle.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -359,9 +408,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun congestionChipId(level: CongestionLevel): Int = when (level) {
+        CongestionLevel.QUIET -> R.id.chipCongestionQuiet
+        CongestionLevel.NORMAL -> R.id.chipCongestionNormal
+        CongestionLevel.BUSY -> R.id.chipCongestionBusy
+        CongestionLevel.VERY_BUSY -> R.id.chipCongestionVeryBusy
+    }
+
+    private fun updateCongestionDesc() {
+        textCongestionDesc.text =
+            "선택: ${congestion.label}  ·  칩을 누르면 인증샷 HUD와 캡션에 바로 표시돼요."
+    }
+
     private fun setupListeners() {
-        btnCapture.setOnClickListener { capturePhoto() }
-        btnGallery.setOnClickListener { galleryLauncher.launch("image/*") }
+        btnCapture.setOnClickListener { onCaptureClicked() }
+        btnGallery.setOnClickListener {
+            if (captureMode == CaptureMode.PHOTO) galleryLauncher.launch("image/*")
+        }
         btnBackToCamera.setOnClickListener { backToLiveCamera() }
         btnRefreshNetwork.setOnClickListener {
             refreshNetwork()
@@ -379,7 +442,6 @@ class MainActivity : AppCompatActivity() {
         btnShareYoutube.setOnClickListener { shareToChannel(ShareChannel.YOUTUBE) }
         btnCopyTags.setOnClickListener { copyTags() }
         btnToggleMission.setOnClickListener { toggleMission() }
-        btnCollage.setOnClickListener { startCollage() }
         btnResetPhotoCount.setOnClickListener { confirmResetPhotoCount() }
         btnLiveGauge.setOnClickListener { openLiveGauge() }
 
@@ -437,10 +499,10 @@ class MainActivity : AppCompatActivity() {
     private fun showUsageGuide() {
         val message = listOf(
             "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드. 앞 2초를 버리고 최고 3초 구간 속도(피크)를 보여줘요.",
-            "2)  촬영·갤러리로 사진을 고르고 HUD 스타일과 '5G SA 슬라이싱 / 일반 5G (NSA) 비교' 라벨을 선택해요. '🖼️ 2장 비교 합치기'는 일반 5G 사진과 5G SA 사진을 위아래로 합쳐 BEFORE / AFTER 비교 이미지를 만들어요.",
-            "3)  📍 지정 장소 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓여요. 갤러리에 저장할 때마다 '오늘 찍은 인증샷'이 자동으로 +1 되고 인스타 3장 · 블로그 8장 진행률을 보여줘요.",
-            "4)  인스타·블로그·유튜브 버튼을 누르면 캡션이 복사되고 해당 앱으로 바로 공유돼요.",
-            "5)  🎥 실시간 게이지 — 화면 녹화를 켜고 열어서 '측정 시작'을 누르면 큰 Mbps 숫자와 실시간 그래프가 이어져요. 다시 누르면 중지돼요."
+            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일과 군집도(여유·보통·혼잡·초혼잡) 칩을 선택하면 인증샷 HUD와 캡션에 바로 표시돼요. 태그라인도 바꿀 수 있어요.",
+            "3)  🎬 동영상 모드 — 위의 [📷 사진 모드 | 🎬 동영상 모드]에서 동영상 모드로 바꾸고 '🎬 녹화 시작'을 누르면 30초+ 카메라 영상이 갤러리(Movies/5G-SA-SNAP)에 자동 저장되고 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
+            "4)  📍 지정 장소 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓이고, 사진·영상을 갤러리에 저장할 때마다 오늘 기록이 +1 돼요.",
+            "5)  🎥 실시간 게이지 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
@@ -567,8 +629,10 @@ class MainActivity : AppCompatActivity() {
         val jit = cleanValue(editJitter.text.toString())
         val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
         val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
+        val tagline = editTagline.text.toString().trim().ifBlank { DEFAULT_TAGLINE }
         return buildString {
-            appendLine("${compareLabel.chip} · ${compareLabel.tag}")
+            appendLine(tagline)
+            appendLine("👥 ${congestion.label}")
             appendLine("📍 $loc")
             appendLine("⚡ 다운로드 ${dl} Mbps · 지연 ${lat} ms · 지터 ${jit} ms")
             if (includeMention && mention.isNotEmpty()) appendLine(mention)
@@ -585,13 +649,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shareToChannel(channel: ShareChannel) {
+        if (captureMode == CaptureMode.VIDEO) {
+            val videoUri = recordedVideoUri
+            if (videoUri == null) {
+                toast("먼저 🎬 녹화 시작으로 동영상을 녹화해 주세요")
+                return
+            }
+            val caption = buildCaption(includeMention = channel == ShareChannel.INSTAGRAM)
+            copyToClipboard("5G SA SNAP 캡션", caption)
+            launchChannelShare(channel, videoUri, caption, "video/mp4")
+            toast("캡션을 복사했어요 · ${channel.label} 앱으로 동영상을 공유합니다")
+            return
+        }
         val bitmap = buildOutputBitmap() ?: return
         val caption = buildCaption(includeMention = channel == ShareChannel.INSTAGRAM)
         copyToClipboard("5G SA SNAP 캡션", caption)
         lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) { writeShareFile(bitmap) }
-                launchChannelShare(channel, uri, caption)
+                launchChannelShare(channel, uri, caption, "image/jpeg")
                 toast("캡션을 복사했어요 · ${channel.label} 앱으로 공유합니다")
             } catch (c: CancellationException) {
                 throw c
@@ -601,9 +677,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchChannelShare(channel: ShareChannel, uri: Uri, caption: String) {
+    private fun launchChannelShare(channel: ShareChannel, uri: Uri, caption: String, mimeType: String) {
         val base = Intent(Intent.ACTION_SEND).apply {
-            type = "image/jpeg"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TEXT, caption)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -650,22 +726,266 @@ class MainActivity : AppCompatActivity() {
             try {
                 val provider = future.get()
                 cameraProvider = provider
-                val preview = Preview.Builder().build()
-                preview.setSurfaceProvider(cameraPreview.surfaceProvider)
-                val capture = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .build()
-                imageCapture = capture
-                provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-                cameraReady = true
-                if (photoBitmap == null) previewHint.visibility = View.GONE
+                bindCameraUseCases(provider)
             } catch (t: Throwable) {
                 cameraReady = false
                 previewHint.text = "카메라를 시작하지 못했습니다: ${t.message ?: "알 수 없는 오류"}"
                 previewHint.visibility = View.VISIBLE
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    /** Binds Preview + ImageCapture in photo mode, or Preview + VideoCapture(Recorder) in video mode. */
+    private fun bindCameraUseCases(provider: ProcessCameraProvider) {
+        val preview = Preview.Builder().build()
+        preview.setSurfaceProvider(cameraPreview.surfaceProvider)
+        provider.unbindAll()
+        if (captureMode == CaptureMode.VIDEO) {
+            val recorder = Recorder.Builder()
+                .setQualitySelector(
+                    QualitySelector.from(
+                        Quality.FHD,
+                        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                    )
+                )
+                .build()
+            val capture = VideoCapture.withOutput(recorder)
+            videoCapture = capture
+            imageCapture = null
+            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+        } else {
+            val capture = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .build()
+            imageCapture = capture
+            videoCapture = null
+            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+        }
+        cameraReady = true
+        if (photoBitmap == null) previewHint.visibility = View.GONE
+    }
+
+    private fun switchCaptureMode(mode: CaptureMode) {
+        if (recording != null) return
+        captureMode = mode
+        photoBitmap = null
+        photoPreview.setImageDrawable(null)
+        photoPreview.visibility = View.GONE
+        cameraPreview.visibility = View.VISIBLE
+        updateCaptureModeUi()
+        val provider = cameraProvider
+        if (provider != null && hasCameraPermission()) {
+            try {
+                bindCameraUseCases(provider)
+            } catch (t: Throwable) {
+                cameraReady = false
+                previewHint.text = "카메라를 전환하지 못했습니다: ${t.message ?: "알 수 없는 오류"}"
+                previewHint.visibility = View.VISIBLE
+            }
+        } else if (hasCameraPermission()) {
+            startCamera()
+        }
+    }
+
+    private fun updateCaptureModeUi() {
+        val isVideo = captureMode == CaptureMode.VIDEO
+        hudOverlay.visibility = if (isVideo) View.GONE else View.VISIBLE
+        btnCapture.text = if (isVideo) "🎬  녹화 시작" else "📷  촬영"
+        btnCapture.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
+        btnCapture.setTextColor(0xFF0B0D10.toInt())
+        btnGallery.visibility = if (isVideo) View.GONE else View.VISIBLE
+        textVideoModeHint.visibility = if (isVideo) View.VISIBLE else View.GONE
+        videoRecBadge.visibility = View.GONE
+        btnBackToCamera.visibility = View.GONE
+        saveHint.text = if (isVideo) {
+            "💡 동영상 모드는 녹화를 마치면 갤러리(Movies/5G-SA-SNAP)에 자동 저장돼요. 오른쪽 '동영상 공유하기'로 공유할 수 있어요."
+        } else {
+            "💡 촬영·선택한 사진은 아래 '갤러리에 저장'을 눌러야 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
+        }
+        btnSave.visibility = if (isVideo) View.GONE else View.VISIBLE
+        btnShare.text = if (isVideo) "동영상 공유하기" else "공유하기"
+    }
+
+    // ------------------------------------------------------------ capture (photo) / record (video)
+
+    private fun onCaptureClicked() {
+        if (captureMode == CaptureMode.PHOTO) {
+            capturePhoto()
+            return
+        }
+        if (recording != null) {
+            stopVideoRecording()
+        } else {
+            startVideoRecordingFlow()
+        }
+    }
+
+    private fun startVideoRecordingFlow() {
+        if (recording != null) return
+        if (captureMode != CaptureMode.VIDEO) return
+        if (videoCapture == null || !cameraReady) {
+            toast("카메라가 아직 준비되지 않았습니다")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingRecordAfterStoragePermission = true
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        // 마이크 권한을 아직 안 받았다면 한 번 요청하고, 거절되면 무음(무음원)으로 녹화합니다.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingStartAfterAudioPermission = true
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startVideoRecording()
+    }
+
+    private fun startVideoRecording() {
+        val capture = videoCapture ?: return
+        if (recording != null || captureMode != CaptureMode.VIDEO) return
+        val name = "5G-SA-SNAP_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.DATE_ADDED, now / 1000)
+            put(MediaStore.MediaColumns.DATE_MODIFIED, now / 1000)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.put(
+                MediaStore.Video.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_MOVIES + "/5G-SA-SNAP"
+            )
+        } else {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                "5G-SA-SNAP"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            @Suppress("DEPRECATION")
+            values.put(MediaStore.Video.Media.DATA, File(dir, name).absolutePath)
+        }
+        val options = MediaStoreOutputOptions.Builder(
+            contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        ).setContentValues(values).build()
+
+        val hasAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        try {
+            val pending = capture.output.prepareRecording(this, options)
+            val started = if (hasAudio) {
+                pending.withAudioEnabled().start(ContextCompat.getMainExecutor(this)) { event ->
+                    onVideoRecordEvent(event)
+                }
+            } else {
+                pending.start(ContextCompat.getMainExecutor(this)) { event ->
+                    onVideoRecordEvent(event)
+                }
+            }
+            recording = started
+            videoRecStartedMs = SystemClock.elapsedRealtime()
+            showVideoRecordingUi(true)
+            if (!hasAudio) toast("마이크 권한이 없어 무음으로 녹화합니다")
+            else toast("녹화를 시작했습니다 · 30초 이상 찍어 보세요")
+        } catch (t: Throwable) {
+            Log.e(TAG, "동영상 녹화 시작 실패", t)
+            recording = null
+            showVideoRecordingUi(false)
+            toast("동영상 녹화를 시작하지 못했습니다: ${t.message ?: "오류"}")
+        }
+    }
+
+    private fun onVideoRecordEvent(event: VideoRecordEvent) {
+        when (event) {
+            is VideoRecordEvent.Finalize -> {
+                val uri: Uri? = event.outputResults.outputUri
+                val savedUri: Uri? = if (!event.hasError() && uri != null && uri != Uri.EMPTY) uri else null
+                recording = null
+                stopVideoTimer()
+                showVideoRecordingUi(false)
+                if (savedUri != null) {
+                    recordedVideoUri = savedUri
+                    incrementVideoCount()
+                    Toast.makeText(
+                        this,
+                        "동영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요! 유튜브·인스타 버튼으로 공유해 보세요.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    toast("동영상 녹화가 저장되지 못했습니다 (오류 ${event.error})")
+                }
+            }
+            is VideoRecordEvent.Status -> {
+                // REC 타이머는 활동 자체 시계로 갱신합니다.
+            }
+            else -> { }
+        }
+    }
+
+    private fun showVideoRecordingUi(isRecording: Boolean) {
+        if (isRecording) {
+            videoRecBadge.visibility = View.VISIBLE
+            videoRecBadge.setTextColor(REC_COLOR)
+            videoRecBadge.text = "● REC 00:00 / 30초 권장"
+            btnCapture.isEnabled = true
+            btnCapture.text = "■  녹화 중지"
+            btnCapture.backgroundTintList = ColorStateList.valueOf(REC_COLOR)
+            btnCapture.setTextColor(0xFF0B0D10.toInt())
+            setCaptureModeChipsEnabled(false)
+            startVideoTimer()
+        } else {
+            videoRecBadge.visibility = View.GONE
+            stopVideoTimer()
+            btnCapture.isEnabled = true
+            btnCapture.text = if (captureMode == CaptureMode.VIDEO) "🎬  녹화 시작" else "📷  촬영"
+            btnCapture.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
+            btnCapture.setTextColor(0xFF0B0D10.toInt())
+            setCaptureModeChipsEnabled(true)
+        }
+    }
+
+    private fun setCaptureModeChipsEnabled(enabled: Boolean) {
+        for (i in 0 until chipGroupCaptureMode.childCount) {
+            chipGroupCaptureMode.getChildAt(i).isEnabled = enabled
+        }
+        btnGallery.isEnabled = enabled
+    }
+
+    private fun stopVideoRecording() {
+        val current = recording ?: return
+        btnCapture.isEnabled = false
+        current.stop()
+    }
+
+    private fun startVideoTimer() {
+        videoTimerJob?.cancel()
+        videoTimerJob = lifecycleScope.launch {
+            while (isActive) {
+                val sec = ((SystemClock.elapsedRealtime() - videoRecStartedMs) / 1000L)
+                    .toInt().coerceAtLeast(0)
+                val mmss = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
+                if (sec >= REC_GOAL_SEC) {
+                    videoRecBadge.text = "● REC $mmss / 30초 달성 ✓"
+                    videoRecBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent))
+                } else {
+                    videoRecBadge.text = "● REC $mmss / 30초 권장"
+                    videoRecBadge.setTextColor(REC_COLOR)
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun stopVideoTimer() {
+        videoTimerJob?.cancel()
+        videoTimerJob = null
     }
 
     private fun capturePhoto() {
@@ -903,9 +1223,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun currentData(): HudData = HudData(
         badge = network.badge,
-        label = compareLabel,
+        congestion = congestion,
         style = hudStyle,
-        tagline = editTagline.text.toString().ifBlank { compareLabel.tag },
+        tagline = editTagline.text.toString().ifBlank { DEFAULT_TAGLINE },
         download = cleanValue(editDownload.text.toString()),
         latency = cleanValue(editLatency.text.toString()),
         jitter = cleanValue(editJitter.text.toString()),
@@ -1041,6 +1361,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shareCurrent() {
+        if (captureMode == CaptureMode.VIDEO) {
+            val videoUri = recordedVideoUri
+            if (videoUri == null) {
+                toast("먼저 🎬 녹화 시작으로 동영상을 녹화해 주세요")
+                return
+            }
+            val text = buildCaption(includeMention = false)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, videoUri)
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "5G SA SNAP 동영상", videoUri)
+            }
+            runCatching { startActivity(Intent.createChooser(intent, "동영상 공유하기")) }
+                .onFailure { toast("공유를 열 수 없습니다: ${it.message ?: "오류"}") }
+            return
+        }
         val bitmap = buildOutputBitmap() ?: return
         btnShare.isEnabled = false
         lifecycleScope.launch {
@@ -1065,143 +1403,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ------------------------------------------------------------ 2-photo comparison collage
-
-    private fun startCollage() {
-        collageStep = 1
-        collageBefore = null
-        toast("첫 번째 사진 (비교 전 · 일반 5G)을 선택하세요")
-        collageLauncher.launch("image/*")
-    }
-
-    private fun onCollagePicked(uri: Uri) {
-        lifecycleScope.launch {
-            val bmp = withContext(Dispatchers.IO) { decodeUriOriented(uri) }
-            if (bmp == null) {
-                toast("사진을 불러오지 못했습니다")
-                collageStep = 0
-                collageBefore = null
-                return@launch
-            }
-            if (collageStep == 1) {
-                collageBefore = bmp
-                collageStep = 2
-                toast("두 번째 사진 (5G SA)을 선택하세요")
-                collageLauncher.launch("image/*")
-            } else {
-                val before = collageBefore
-                collageStep = 0
-                collageBefore = null
-                if (before == null) return@launch
-                showCollageResult(before, bmp)
-            }
-        }
-    }
-
-    private fun showCollageResult(before: Bitmap, after: Bitmap) {
-        val loc = editLocation.text.toString().trim().ifBlank { "위치 미확인" }
-        val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
-        val stamp = nowStamp()
-        lifecycleScope.launch {
-            val collage = withContext(Dispatchers.Default) {
-                CollageRenderer.render(before, after, loc, tags, stamp)
-            }
-            showCollageDialog(collage, loc)
-        }
-    }
-
-    private fun showCollageDialog(collage: Bitmap, location: String) {
-        val pad = dp(16)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, dp(4))
-        }
-        val preview = ImageView(this).apply {
-            setImageBitmap(collage)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(380)
-            )
-        }
-        container.addView(preview)
-        val hint = TextView(this).apply {
-            text = "위: BEFORE · 일반 5G   /   아래: AFTER · 5G SA"
-            textSize = 12f
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
-        }
-        container.addView(hint)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("2장 비교 합성 완료")
-            .setView(container)
-            .setPositiveButton("💾 갤러리에 저장") { _, _ -> saveCollageToGallery(collage) }
-            .setNeutralButton("공유") { _, _ -> shareCollage(collage, location) }
-            .setNegativeButton("닫기", null)
-            .show()
-    }
-
-    private fun saveCollageToGallery(collage: Bitmap) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingCollageAfterPermission = collage
-            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            return
-        }
-        doSaveCollage(collage)
-    }
-
-    private fun doSaveCollage(collage: Bitmap) {
-        lifecycleScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) { writeToGallery(collage) }
-                incrementPhotoCount()
-                Toast.makeText(
-                    this@MainActivity,
-                    "비교 이미지를 갤러리에 저장했습니다 · ${result.displayPath}",
-                    Toast.LENGTH_LONG
-                ).show()
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                Log.e(TAG, "비교 이미지 저장 실패", t)
-                toast("저장에 실패했습니다: ${t.message ?: "오류"}")
-            }
-        }
-    }
-
-    private fun shareCollage(collage: Bitmap, location: String) {
-        lifecycleScope.launch {
-            try {
-                val uri = withContext(Dispatchers.IO) { writeShareFile(collage) }
-                val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
-                val text = "BEFORE 일반 5G  →  AFTER 5G SA\n📍 $location\n$tags"
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/jpeg"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_TEXT, text)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    clipData = ClipData.newUri(contentResolver, "5G SA SNAP 비교", uri)
-                }
-                startActivity(Intent.createChooser(intent, "비교 이미지 공유하기"))
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                toast("공유를 열 수 없습니다: ${t.message ?: "오류"}")
-            }
-        }
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
     // ------------------------------------------------------------ live gauge (Reels / Shorts)
 
     private fun openLiveGauge() {
         val intent = Intent(this, LiveGaugeActivity::class.java).apply {
             putExtra(LiveGaugeActivity.EXTRA_LOCATION, editLocation.text.toString().trim())
             putExtra(LiveGaugeActivity.EXTRA_HASHTAGS, editHashtags.text.toString().trim())
+            putExtra(LiveGaugeActivity.EXTRA_CONGESTION, congestion.label)
         }
         startActivity(intent)
     }
@@ -1226,9 +1434,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun incrementPhotoCount() = setPhotoCountToday(photoCountToday() + 1)
 
+    private fun videoCountToday(): Int {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getString(KEY_VIDEO_DATE, "") != todayKey()) return 0
+        return prefs.getInt(KEY_VIDEO_COUNT, 0)
+    }
+
+    private fun setVideoCountToday(count: Int) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_VIDEO_DATE, todayKey())
+            .putInt(KEY_VIDEO_COUNT, count.coerceAtLeast(0))
+            .apply()
+        updatePhotoCounterUi()
+    }
+
+    private fun incrementVideoCount() = setVideoCountToday(videoCountToday() + 1)
+
     private fun updatePhotoCounterUi() {
         val n = photoCountToday()
-        textPhotoCount.text = "오늘 찍은 인증샷  ·  ${n}장"
+        val v = videoCountToday()
+        textPhotoCount.text = "오늘 찍은 인증샷  ·  사진 ${n}장 · 영상 ${v}편"
         val insta = n.coerceAtMost(INSTA_PHOTO_GOAL)
         val blog = n.coerceAtMost(BLOG_PHOTO_GOAL)
         progressInsta.max = INSTA_PHOTO_GOAL
@@ -1250,9 +1475,10 @@ class MainActivity : AppCompatActivity() {
     private fun confirmResetPhotoCount() {
         MaterialAlertDialogBuilder(this)
             .setTitle("오늘 찍은 인증샷 기록 초기화")
-            .setMessage("오늘 저장한 인증샷 숫자를 0장으로 되돌릴까요? 갤러리에 저장된 사진은 지워지지 않습니다.")
+            .setMessage("오늘 저장한 사진·영상 숫자를 0으로 되돌릴까요? 갤러리에 저장된 사진과 영상은 지워지지 않습니다.")
             .setPositiveButton("초기화") { _, _ ->
                 setPhotoCountToday(0)
+                setVideoCountToday(0)
                 toast("오늘 찍은 인증샷 기록을 초기화했습니다")
             }
             .setNegativeButton("취소", null)

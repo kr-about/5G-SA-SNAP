@@ -20,30 +20,26 @@ enum class HudStyle(val label: String) {
     MINIMAL("미니멀")
 }
 
-/**
- * 인증샷 비교 라벨. KT 체험단 안내에 맞춰 '5G SA 슬라이싱'과 '일반 5G (NSA) 비교' 두 가지 표기만
- * 제공합니다. 앱이 실제 망 슬라이싱을 제어하지는 않으며, 라벨은 인증샷 표기용입니다.
- */
-enum class CompareLabel(
+/** 인증 현장의 군집도(혼잡도) — 칩 한 번으로 HUD와 캡션에 표시됩니다. */
+enum class CongestionLevel(
     val chip: String,
-    val tag: String,
-    val explain: String
+    val label: String,
+    val color: Int,
+    val onColor: Int
 ) {
-    SA_SLICING(
-        "5G SA 슬라이싱", "KT 5G SA 네트워크 슬라이싱 체험단",
-        "KT 5G SA 네트워크 슬라이싱 체험단 — 12/22~2/28 지정 장소에서 KT 기지국이 실제 망 슬라이싱을 적용합니다."
-    ),
-    NSA_COMPARE(
-        "일반 5G (NSA) 비교", "KT 5G 일반망(NSA) 비교 측정",
-        "KT 5G 일반망(NSA) 비교 측정 — 슬라이싱 적용 전 일반 5G(NSA) 모드에서 측정한 비교용 인증샷 라벨입니다."
-    )
+    QUIET("여유", "군집도: 여유", 0xFFD7FF2E.toInt(), 0xFF101418.toInt()),
+    NORMAL("보통", "군집도: 보통", 0xFFFFD60A.toInt(), 0xFF101418.toInt()),
+    BUSY("혼잡", "군집도: 혼잡", 0xFFFC5200.toInt(), 0xFFFFFFFF.toInt()),
+    VERY_BUSY("초혼잡", "군집도: 초혼잡", 0xFFFF2D55.toInt(), 0xFFFFFFFF.toInt())
 }
+
+const val DEFAULT_TAGLINE = "KT 5G SA 네트워크 슬라이싱 체험단"
 
 data class HudData(
     val badge: String = "5G SA 단독모드",
-    val label: CompareLabel = CompareLabel.SA_SLICING,
+    val congestion: CongestionLevel = CongestionLevel.QUIET,
     val style: HudStyle = HudStyle.NRC_BOLD,
-    val tagline: String = CompareLabel.SA_SLICING.tag,
+    val tagline: String = DEFAULT_TAGLINE,
     val download: String = "0",
     val latency: String = "0",
     val jitter: String = "0",
@@ -53,10 +49,6 @@ data class HudData(
 )
 
 object HudRenderer {
-
-    /** 체험단 비교 라벨 아래에 항상 표시하는 안내 문구 */
-    const val COMPARE_EXPLANATION =
-        "실제 망 슬라이싱은 12/22~2/28 지정 장소에서 KT 기지국이 적용하며, 여기서는 인증샷 표기 라벨만 선택합니다."
 
     const val W = 1080
     const val H = 1350
@@ -187,6 +179,24 @@ object HudRenderer {
         canvas.drawPath(path, p)
     }
 
+    /** Draws the selected congestion level as a bold, colour-coded pill badge. */
+    private fun drawCongestionPill(
+        c: Canvas,
+        x: Float,
+        top: Float,
+        level: CongestionLevel,
+        fontSize: Float,
+        maxWidth: Float = 960f
+    ) {
+        val textPaint = text(fontSize, level.onColor, 1)
+        val padH = fontSize * 0.62f
+        val h = fontSize * 1.55f
+        val w = (textPaint.measureText(level.label) + padH * 2f).coerceAtMost(maxWidth)
+        val rect = RectF(x, top, x + w, top + h)
+        c.drawRoundRect(rect, h / 2f, h / 2f, fill(level.color))
+        centeredFit(c, level.label, x + w / 2f, top + h / 2f, textPaint, w - padH * 1.2f)
+    }
+
     // ---------------------------------------------------------------- style: NRC 볼드
 
     private fun drawNrc(c: Canvas, d: HudData) {
@@ -202,10 +212,10 @@ object HudRenderer {
         fitText(c, "5G SA 인증샷", 1024f, 108f, text(32f, 0xD9FFFFFF.toInt()), 420f, alignRight = true)
 
         // tagline
-        fitText(c, d.tagline, 60f, 846f, text(46f, 0xF2FFFFFF.toInt()), 960f)
+        fitText(c, d.tagline, 60f, 842f, text(46f, 0xF2FFFFFF.toInt()), 960f)
 
-        // comparison label (5G SA 슬라이싱 / 일반 5G (NSA) 비교)
-        fitText(c, d.label.chip, 60f, 922f, text(58f, VOLT, 1), 960f)
+        // 군집도 배지 (여유 / 보통 / 혼잡 / 초혼잡)
+        drawCongestionPill(c, 60f, 870f, d.congestion, 46f, maxWidth = 960f)
 
         // giant download number
         val numPaint = text(214f, VOLT, 3)
@@ -263,14 +273,14 @@ object HudRenderer {
         val left = 96f
         val right = 984f
 
-        // row 1: badge · comparison label (scaled together to fit the card width)
+        // row 1: badge · 군집도 (scaled together to fit the card width)
         val badge = d.badge.ifBlank { "5G SA 단독모드" }
-        val labelText = d.label.chip
+        val congestionText = d.congestion.label
         val head = text(42f, ORANGE, 1)
         val dotP = text(42f, 0xB3FFFFFF.toInt())
-        val chipP = text(40f, Color.WHITE, 1)
+        val chipP = text(40f, d.congestion.color, 1)
         val gap = 30f
-        val rowW = head.measureText(badge) + gap + dotP.measureText("·") + gap + chipP.measureText(labelText)
+        val rowW = head.measureText(badge) + gap + dotP.measureText("·") + gap + chipP.measureText(congestionText)
         val scale = if (rowW > right - left) (right - left) / rowW else 1f
         head.textSize *= scale
         dotP.textSize *= scale
@@ -280,7 +290,7 @@ object HudRenderer {
         x += head.measureText(badge) + gap * scale
         c.drawText("·", x, 872f, dotP)
         x += dotP.measureText("·") + gap * scale
-        c.drawText(labelText, x, 872f, chipP)
+        c.drawText(congestionText, x, 872f, chipP)
 
         fitText(c, d.tagline, left, 936f, text(42f, 0xE6FFFFFF.toInt()), 888f)
 
@@ -368,9 +378,9 @@ object HudRenderer {
         fitText(c, d.timestamp, 1016f, 836f, text(30f, 0x99101418.toInt()), 340f, alignRight = true)
         c.drawRect(64f, 862f, 1016f, 869f, fill(SA_BLUE))
 
-        // comparison label + tagline
-        fitText(c, d.label.chip, 64f, 940f, text(52f, SA_BLUE, 1), 952f)
-        fitText(c, d.tagline, 64f, 1002f, text(36f, 0xCC101418.toInt()), 952f)
+        // 군집도 배지 + tagline
+        drawCongestionPill(c, 64f, 886f, d.congestion, 42f, maxWidth = 952f)
+        fitText(c, d.tagline, 64f, 1010f, text(36f, 0xCC101418.toInt()), 952f)
 
         // metrics below the cut
         val labels = listOf("DOWNLOAD", "LATENCY", "JITTER")
@@ -415,10 +425,15 @@ object HudRenderer {
         fitText(c, "5G SA 인증샷", 1024f, 100f, text(26f, 0xB3FFFFFF.toInt(), 2, 0.12f), 320f, alignRight = true)
 
         fitText(c, d.tagline, 64f, 966f, text(38f, 0xF2FFFFFF.toInt(), 2), 940f)
-        fitText(
-            c, "${d.badge.ifBlank { "5G SA 단독모드" }}  ·  ${d.label.chip}", 64f, 1024f,
-            text(30f, 0xCCFFFFFF.toInt(), 0, 0.18f), 940f
-        )
+        val prefix = "${d.badge.ifBlank { "5G SA 단독모드" }}  ·  "
+        val p1 = text(30f, 0xCCFFFFFF.toInt(), 0, 0.18f)
+        val p2 = text(30f, d.congestion.color, 1, 0.18f)
+        val rowW = p1.measureText(prefix) + p2.measureText(d.congestion.label)
+        val scale = if (rowW > 940f) 940f / rowW else 1f
+        p1.textSize *= scale
+        p2.textSize *= scale
+        c.drawText(prefix, 64f, 1024f, p1)
+        c.drawText(d.congestion.label, 64f + p1.measureText(prefix), 1024f, p2)
 
         val num = d.download.ifBlank { "0" }
         val numP = text(132f, Color.WHITE, 2)

@@ -67,46 +67,63 @@
             android:textSize="16sp" />
     </LinearLayout>
 
+    <!-- REC timer badge (auto screen recording) -->
+    <TextView
+        android:id="@+id/tvRec"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_rec_badge"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="6dp"
+        android:text="● REC 00:00"
+        android:textColor="#FF5A3C"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Huge animated Mbps readout -->
     <TextView
         android:id="@+id/tvMbps"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
         android:gravity="center"
         android:includeFontPadding="false"
         android:maxLines="1"
         android:text="0"
         android:textColor="@color/accent"
+        android:textSize="84sp"
         android:textStyle="bold"
-        app:autoSizeMaxTextSize="132sp"
-        app:autoSizeMinTextSize="56sp"
-        app:autoSizeStepGranularity="4sp"
+        app:autoSizeMaxTextSize="84sp"
+        app:autoSizeMinTextSize="36sp"
+        app:autoSizeStepGranularity="2sp"
         app:autoSizeTextType="uniform" />
 
-    <LinearLayout
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:gravity="center"
-        android:orientation="horizontal">
+        android:singleLine="true"
+        android:text="Mbps"
+        android:textColor="@color/text_primary"
+        android:textSize="22sp"
+        android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Mbps"
-            android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvPeak"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text=" · 최고 0 Mbps"
-            android:textColor="@color/muted"
-            android:textSize="14sp" />
-    </LinearLayout>
+    <TextView
+        android:id="@+id/tvPeak"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:singleLine="true"
+        android:text="최고 0 Mbps"
+        android:textColor="@color/muted"
+        android:textSize="14sp" />
 
     <TextView
         android:layout_width="match_parent"
@@ -234,6 +251,19 @@
             android:textSize="15sp" />
 
         <TextView
+            android:id="@+id/tvCongestion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:text="👥 군집도: 여유"
+            android:textColor="@color/accent"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/tvClock"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -273,7 +303,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:gravity="center"
-        android:text="화면 녹화를 켠 뒤 측정 시작을 누르세요 · 다시 누르면 중지"
+        android:text="측정 시작 시 자동 화면 녹화 · 중지하면 갤러리(Movies/5G-SA-SNAP)에 저장 · 30초 권장"
         android:textColor="@color/muted"
         android:textSize="11sp" />
 </LinearLayout>
