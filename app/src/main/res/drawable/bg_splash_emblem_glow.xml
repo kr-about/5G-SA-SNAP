@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.7.1: 5G SA 엠블럼 뒤 라임 글로우 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <gradient
+        android:centerX="0.5"
+        android:centerY="0.5"
+        android:endColor="#00C8FF3D"
+        android:gradientRadius="110dp"
+        android:startColor="#66C8FF3D"
+        android:type="radial" />
+</shape>

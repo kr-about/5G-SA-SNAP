@@ -1,9 +1,10 @@
-# 5G SA SNAP — 5G SA 텔레메트리 카메라 (v0.7.0)
+# 5G SA SNAP — 5G SA 텔레메트리 카메라 (v0.7.1)
 
 5G SA 네트워크 환경의 속도·지연·혼잡을 프로급 텔레메트리 카메라처럼 한 장의 사진(또는 영상)에 담는 안드로이드 앱입니다. (Kotlin · minSdk 26 · targetSdk 34)
 
 ## 기능
 
+- **스플래시 / 인트로 랜딩 화면 (v0.7.1)**: 앱을 켜면 `#05070B` 다크 스튜디오 배경(라임·KT 레드 글로우) 위에 `5G SA` 신호 엠블럼과 퍼지는 펄스 링, `5G SA SNAP` 타이틀, `LIVE TELEMETRY CAMERA` 서브타이틀, 하단 얇은 로딩 바(`SIGNAL LOCKING...` → `READY`)가 페이드 인으로 나타난 뒤 약 1.3초 후 메인 화면으로 페이드 전환됩니다(`SplashActivity`, 런처 진입점 · `Theme.SaSnap.Splash`로 콜드 스타트 흰 화면 깜빡임 없음).
 - **카메라 + 갤러리**: CameraX 라이브 미리보기(`PreviewView` + `ImageCapture`) 위에 HUD가 실시간으로 겹쳐 보이고, `ActivityResultContracts.GetContent`로 갤러리 사진도 불러올 수 있습니다.
 - **📷 사진 모드 | 🎬 동영상 모드 전환**: 미리보기 바로 아래 칩으로 촬영 모드를 바꿉니다.
   - **동영상 모드**는 CameraX `VideoCapture` + `Recorder`(`camera-video` 1.3.4)로 카메라 MP4를 직접 촬영합니다. `🎬 녹화 시작`을 누르면 갤러리(`Movies/5G-SA-SNAP/5G-SA-SNAP_yyyyMMdd_HHmmss.mp4`)에 `MediaStoreOutputOptions`로 저장하고, 미리보기 위에 `● REC 00:00 / 30초 권장` 배지가 실시간으로 갱신됩니다(30초 달성 시 `30초 달성 ✓` 강조). 마이크(`RECORD_AUDIO`) 권한이 있으면 소리를 함께 녹음하고, 거절하면 무음으로 녹화합니다. `■ 녹화 중지`로 마치면 오늘 영상 카운터가 +1 되고, `유튜브`·`인스타` 버튼이 녹화한 MP4를 `Intent.ACTION_SEND`(`video/mp4`)로 공유합니다.
@@ -40,6 +41,7 @@
 
 ## 변경 이력
 
+- **v0.7.1** — 다크 스튜디오 스플래시 / 인트로 화면(`SplashActivity` + `activity_splash.xml`) 추가: `5G SA` 신호 엠블럼·펄스 링·글로우, `5G SA SNAP` 타이틀, `LIVE TELEMETRY CAMERA` 서브타이틀, 하단 로딩 바(`SIGNAL LOCKING...` → `READY`), 약 1.3초 후 메인 화면 페이드 전환. 런처 진입점을 `SplashActivity`로 이동(`MainActivity`는 `exported=false`)하고 `Theme.SaSnap.Splash`(#05070B) 적용
 - **v0.7.0** — 프로급 5G 텔레메트리 카메라 감성 개편: HUD 4종 스타일 오른쪽 위 `5G SA 인증샷` 워터마크 제거, 라이브 속도캠의 KT 해시태그 워터마크·하단 안내 문구 제거(해시태그는 공유 시 클립보드로 계속 자동 복사), 메인 화면 문구를 `현장 스팟 · SNS 공유` / `오늘의 기록` / `주요 스팟 선택` / `라이브 속도캠` / `채널별 업로드 팁`으로 정리, 앱 이름 `5G SA SNAP`, 라이브 속도캠 헤더 `SPEED TELEMETRY` · `PEAK` · `ELAPSED` 표기
 - **v0.6.0** — 실시간 게이지에 전체 화면 라이브 카메라 배경(CameraX `PreviewView`, 후면 카메라, 권한 거절 시 어두운 배경 폴백)과 위·아래 투명 그라데이션 스크림 추가, Mbps 텍스트 그림자·반투명 글래스 통계 알약, 하단 80dp 이퀄라이저형 라이브 파형 그래프로 개편
 - **v0.5.2** — HUD 기본 태그라인을 `KT 5G SA`로 정리하고, 공유 본문에서 `네트워크 슬라이싱 체험단` 문구를 빼 장소·군집도·측정값·필수 해시태그(`@kt.corp`)만 남김

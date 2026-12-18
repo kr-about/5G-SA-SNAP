@@ -8,4 +8,5 @@
     <color name="muted">#8A93A3</color>
     <color name="accent">#C8FF3D</color>
     <color name="launcher_bg">#0B0D12</color>
+    <color name="studio_bg">#05070B</color>
 </resources>

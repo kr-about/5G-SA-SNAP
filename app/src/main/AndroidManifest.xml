@@ -40,16 +40,23 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SaSnap">
 
+        <!-- v0.7.1: 런처 진입점은 스플래시 화면으로 옮기고, 메인 화면은 내부 전용으로 둡니다 -->
         <activity
-            android:name=".MainActivity"
+            android:name=".SplashActivity"
             android:exported="true"
             android:screenOrientation="portrait"
-            android:windowSoftInputMode="adjustResize">
+            android:theme="@style/Theme.SaSnap.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".LiveGaugeActivity"

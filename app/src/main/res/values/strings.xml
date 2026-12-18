@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">5G SA SNAP</string>
+    <string name="splash_badge">5G SA</string>
+    <string name="splash_subtitle">LIVE TELEMETRY CAMERA</string>
+    <string name="splash_locking">SIGNAL LOCKING...</string>
+    <string name="splash_ready">READY</string>
 </resources>

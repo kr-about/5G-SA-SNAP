@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.7.1: 스플래시 다크 스튜디오 배경 — #05070B 베이스 + 딥 네이비 그라데이션,
+     오른쪽 위 라임(5G SA) 글로우, 왼쪽 아래 KT 레드 글로우, 가운데 은은한 네이비 글로우 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#08101E"
+                android:endColor="#05070B"
+                android:startColor="#05070B"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- Top-right lime glow -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="1.0"
+                android:centerY="0.0"
+                android:endColor="#00C8FF3D"
+                android:gradientRadius="300dp"
+                android:startColor="#30C8FF3D"
+                android:type="radial" />
+        </shape>
+    </item>
+
+    <!-- Bottom-left KT red glow -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.05"
+                android:centerY="1.0"
+                android:endColor="#00E60012"
+                android:gradientRadius="340dp"
+                android:startColor="#33E60012"
+                android:type="radial" />
+        </shape>
+    </item>
+
+    <!-- Center deep navy glow behind the emblem -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.44"
+                android:endColor="#002E4F7A"
+                android:gradientRadius="320dp"
+                android:startColor="#332E4F7A"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

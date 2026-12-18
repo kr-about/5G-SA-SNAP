@@ -19,6 +19,16 @@
         <item name="android:textColorHint">@color/muted</item>
     </style>
 
+    <!-- v0.7.1: 콜드 스타트 흰 화면 깜빡임 없는 다크 스플래시 테마 -->
+    <style name="Theme.SaSnap.Splash" parent="Theme.SaSnap">
+        <item name="android:windowBackground">@color/studio_bg</item>
+        <item name="android:statusBarColor">@color/studio_bg</item>
+        <item name="android:navigationBarColor">@color/studio_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+
     <style name="SectionTitle">
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">15sp</item>
