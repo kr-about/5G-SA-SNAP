@@ -20,11 +20,28 @@ enum class HudStyle(val label: String) {
     MINIMAL("미니멀")
 }
 
-enum class SlicingMode(val chip: String, val korean: String, val tagline: String) {
-    VIP_SLICE("VIP SLICE", "혼잡지역 우선망", "붐비는 곳에서도, 내 트래픽이 먼저 간다"),
-    URLLC("URLLC", "초저지연", "1ms의 지연도 용납하지 않는 초저지연"),
-    EMBB("eMBB", "초고속", "터지는 속도, 5G SA의 진짜 체감"),
-    B2B_DEDICATED("B2B DEDICATED", "전용망", "우리만을 위한 전용망, 끊김 없는 연결")
+enum class SlicingMode(
+    val chip: String,
+    val korean: String,
+    val tagline: String,
+    val explain: String
+) {
+    VIP_SLICE(
+        "VIP SLICE", "혼잡지역 우선망", "붐비는 곳에서도, 내 트래픽이 먼저 간다",
+        "혼잡지역 우선망 — 사람이 몰리는 경기장·역에서도 우선 대역폭을 할당받아 끊김이 적어요."
+    ),
+    URLLC(
+        "URLLC", "초저지연", "1ms의 지연도 용납하지 않는 초저지연",
+        "초저지연 — 원격제어·클라우드 게임처럼 반응 속도가 중요한 실시간 통신에 특화됐어요."
+    ),
+    EMBB(
+        "eMBB", "초고속", "터지는 속도, 5G SA의 진짜 체감",
+        "초고속 — 고화질 영상 스트리밍과 대용량 전송에 최적화된 초광대역 망이에요."
+    ),
+    B2B_DEDICATED(
+        "B2B DEDICATED", "전용망", "우리만을 위한 전용망, 끊김 없는 연결",
+        "전용망 — 일반 트래픽과 분리된 기업·현장 전용 독립 슬라이스예요."
+    )
 }
 
 data class HudData(

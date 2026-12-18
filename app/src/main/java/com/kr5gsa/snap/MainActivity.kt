@@ -8,11 +8,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageView
@@ -35,17 +37,25 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val TAG = "5GSASnap"
+        private const val PREFS_NAME = "sa_snap_prefs"
+        private const val KEY_GUIDE_SEEN = "usage_guide_seen_v1"
+    }
 
     // Views
     private lateinit var previewCard: MaterialCardView
@@ -75,6 +85,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textTimestamp: TextView
     private lateinit var btnSave: MaterialButton
     private lateinit var btnShare: MaterialButton
+    private lateinit var btnGuide: TextView
+    private lateinit var slicingExplain: TextView
 
     // State
     private var cameraProvider: ProcessCameraProvider? = null
@@ -139,6 +151,7 @@ class MainActivity : AppCompatActivity() {
         textTimestamp.text = "촬영 시각  ·  $timestamp"
         editTagline.setText(slicing.tagline)
         slicingDesc.text = "${slicing.chip}  ·  ${slicing.korean}"
+        slicingExplain.text = slicing.explain
 
         refreshNetwork()
         updateHud()
@@ -157,6 +170,7 @@ class MainActivity : AppCompatActivity() {
         saveJob?.cancel()
         window.decorView.removeCallbacks(timestampTicker)
         cameraProvider?.unbindAll()
+        NetworkMonitor.stop()
         super.onDestroy()
     }
 
@@ -190,6 +204,8 @@ class MainActivity : AppCompatActivity() {
         textTimestamp = findViewById(R.id.textTimestamp)
         btnSave = findViewById(R.id.btnSave)
         btnShare = findViewById(R.id.btnShare)
+        btnGuide = findViewById(R.id.btnGuide)
+        slicingExplain = findViewById(R.id.slicingExplain)
     }
 
     /** Makes the preview card exactly 4:5 (same aspect as the exported 1080x1350 image). */
@@ -214,6 +230,7 @@ class MainActivity : AppCompatActivity() {
                 else -> SlicingMode.VIP_SLICE
             }
             slicingDesc.text = "${slicing.chip}  ·  ${slicing.korean}"
+            slicingExplain.text = slicing.explain
             editTagline.setText(slicing.tagline)
             updateHud()
         }
@@ -242,6 +259,7 @@ class MainActivity : AppCompatActivity() {
         btnLocate.setOnClickListener { onLocateClicked() }
         btnSave.setOnClickListener { saveCurrent() }
         btnShare.setOnClickListener { shareCurrent() }
+        btnGuide.setOnClickListener { showUsageGuide() }
 
         editTagline.doAfterTextChanged { updateHud() }
         editDownload.doAfterTextChanged { updateHud() }
@@ -270,10 +288,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onPermissionsReady() {
+        // Capture TelephonyDisplayInfo.overrideNetworkType so 5G NSA/SA is detected on API 30+.
+        NetworkMonitor.start(this) { runOnUiThread { refreshNetwork() } }
         startCamera()
         if (LocationHelper.hasPermission(this) && editLocation.text.isNullOrBlank()) {
             fetchLocation(silent = true)
         }
+        window.decorView.post { maybeShowGuideOnFirstLaunch() }
+    }
+
+    // ------------------------------------------------------------ usage guide
+
+    private fun maybeShowGuideOnFirstLaunch() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_GUIDE_SEEN, false)) {
+            prefs.edit().putBoolean(KEY_GUIDE_SEEN, true).apply()
+            showUsageGuide()
+        }
+    }
+
+    private fun showUsageGuide() {
+        val message = listOf(
+            "1)  측정하기를 눌러 현재 5G 속도·지연시간을 측정해요.",
+            "2)  촬영으로 인증샷을 찍거나, 갤러리에서 사진을 불러와요.",
+            "3)  원하는 HUD 스타일과 슬라이싱 모드를 선택해요.",
+            "4)  저장으로 갤러리에 저장하거나, 공유로 SNS에 업로드!"
+        ).joinToString("\n\n")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("한눈에 보는 사용법")
+            .setMessage(message)
+            .setPositiveButton("확인", null)
+            .show()
     }
 
     private fun hasCameraPermission(): Boolean =
@@ -343,6 +388,7 @@ class MainActivity : AppCompatActivity() {
                             timestamp = nowStamp()
                             textTimestamp.text = "촬영 시각  ·  $timestamp"
                             showPhoto(bmp)
+                            toast("촬영 완료! 아래 '저장'을 누르면 갤러리에 저장돼요")
                         } else {
                             toast("사진을 불러오지 못했습니다")
                         }
@@ -502,7 +548,7 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 measuring = false
                 btnMeasure.isEnabled = true
-                btnMeasure.text = "⚡ 측정하기 (Cloudflare)"
+                btnMeasure.text = "⚡ 측정하기"
             }
         }
     }
@@ -586,11 +632,9 @@ class MainActivity : AppCompatActivity() {
         return HudRenderer.render(base, currentData())
     }
 
+    private data class GalleryResult(val uri: Uri, val displayPath: String)
+
     private fun saveCurrent() {
-        if (!hasCameraPermission() && photoBitmap == null && !cameraReady) {
-            toast("먼저 촬영하거나 갤러리에서 사진을 골라 주세요")
-            return
-        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -600,39 +644,90 @@ class MainActivity : AppCompatActivity() {
         }
         val bitmap = buildOutputBitmap() ?: return
         btnSave.isEnabled = false
+        btnSave.text = "저장 중…"
         saveJob = lifecycleScope.launch {
             try {
-                val uri = withContext(Dispatchers.IO) { writeToGallery(bitmap) }
-                if (uri != null) toast("갤러리에 저장했습니다 (Pictures/5G-SA-SNAP)") else toast("저장에 실패했습니다")
+                val result = withContext(Dispatchers.IO) { writeToGallery(bitmap) }
+                Toast.makeText(
+                    this@MainActivity,
+                    "갤러리에 저장했습니다 · ${result.displayPath}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
+                Log.e(TAG, "갤러리 저장 실패", t)
                 toast("저장에 실패했습니다: ${t.message ?: "오류"}")
             } finally {
                 btnSave.isEnabled = true
+                btnSave.text = "💾 갤러리에 저장"
             }
         }
     }
 
-    private fun writeToGallery(bitmap: Bitmap): Uri? {
+    /**
+     * Writes the rendered 1080x1350 JPEG into MediaStore (Pictures/5G-SA-SNAP).
+     * API 29+ uses RELATIVE_PATH + IS_PENDING 1 -> write -> flush -> IS_PENDING 0, then asks the
+     * media scanner to pick it up so galleries show it immediately. API <= 28 writes to the public
+     * Pictures folder and scans the file. Any failure deletes the pending row and rethrows so the
+     * UI can show the real reason instead of failing silently.
+     */
+    private fun writeToGallery(bitmap: Bitmap): GalleryResult {
         val resolver = contentResolver
         val name = "5GSA_SNAP_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
+        val now = System.currentTimeMillis()
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "5G-SA-SNAP")
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/5G-SA-SNAP")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
+            put(MediaStore.MediaColumns.DATE_ADDED, now / 1000)
+            put(MediaStore.MediaColumns.DATE_MODIFIED, now / 1000)
         }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        val written = resolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
-        } ?: return null
-        if (!written) return null
+        val collection: Uri
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-            resolver.update(uri, done, null, null)
+            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/5G-SA-SNAP")
+            values.put(MediaStore.Images.Media.IS_PENDING, 1)
+            collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw IOException("사진 폴더를 만들 수 없습니다: ${dir.absolutePath}")
+            }
+            @Suppress("DEPRECATION")
+            values.put(MediaStore.Images.Media.DATA, File(dir, name).absolutePath)
+            @Suppress("DEPRECATION")
+            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         }
-        return uri
+
+        val uri = resolver.insert(collection, values)
+            ?: throw IOException("갤러리 DB에 사진 항목을 만들지 못했습니다")
+        try {
+            val written = resolver.openOutputStream(uri, "w")?.use { out ->
+                val compressed = bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                out.flush()
+                compressed
+            } ?: false
+            if (!written) throw IOException("이미지 데이터를 쓰지 못했습니다")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            }
+
+            // Some OEM galleries only refresh after an explicit media scan.
+            runCatching {
+                MediaScannerConnection.scanFile(
+                    applicationContext,
+                    arrayOf(File(dir, name).absolutePath),
+                    arrayOf("image/jpeg"),
+                    null
+                )
+            }
+            runCatching { resolver.notifyChange(uri, null) }
+            return GalleryResult(uri, "Pictures/5G-SA-SNAP/$name")
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
     }
 
     private fun shareCurrent() {
