@@ -17,6 +17,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -45,6 +49,11 @@ import kotlin.math.abs
  *  - real-time scrolling speed graph ([SpeedGraphView])
  *  - 측정 시작 / 중지 button at the bottom
  *
+ * v0.6.0: 전체 화면 `PreviewView`로 후면 카메라 라이브 배경을 깔고(권한 없으면 어두운 배경 폴백),
+ * 위·아래 투명 그라데이션 스크림으로 가운데 현장 장면은 열어 두면서 뱃지·Mbps·하단 파형이 또렷하게
+ * 보이도록 했습니다. `SpeedGraphView`는 하단 80dp의 컴팩트한 이퀄라이저형 라이브 파형으로 바꾸고
+ * LATENCY / JITTER / 측정 시간은 반투명 글래스 알약 하나로 묶었습니다.
+ *
  * v0.5.0: `▶ 측정 시작`을 누르면 MediaProjection 동의를 받은 뒤 [ScreenRecordService]가 화면을 자동 녹화하고
  * `● REC 00:00` 타이머를 표시합니다(30초 달성 시 `30초+ 달성` 강조). `■ 측정 중지` 또는 onStop 시 녹화를
  * 종료해 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장합니다.
@@ -72,6 +81,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         private const val REC_GOAL_SEC = 30
     }
 
+    private lateinit var cameraPreview: PreviewView
     private lateinit var tvLive: TextView
     private lateinit var tvGaugeBadge: TextView
     private lateinit var tvRec: TextView
@@ -95,6 +105,9 @@ class LiveGaugeActivity : AppCompatActivity() {
     private var clockJob: Job? = null
     private var valueAnimator: ValueAnimator? = null
     private var pulseAnimator: ValueAnimator? = null
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
+    private var shouldAutoStart = false
 
     private var displayedMbps = 0f
     private var peakMbps = 0f
@@ -121,6 +134,18 @@ class LiveGaugeActivity : AppCompatActivity() {
                 toast("화면 녹화 권한이 없어 측정만 진행합니다")
                 startGaugeInternal(record = false)
             }
+        }
+
+    /** v0.6.0: 카메라 권한 요청 결과 — 허용되면 라이브 카메라 배경을 켜고, 거절되면 어두운 배경으로 폴백 */
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                startCameraPreview()
+            } else {
+                cameraPreview.visibility = View.GONE
+                toast("카메라 권한이 없어 어두운 배경으로 진행합니다")
+            }
+            if (shouldAutoStart) window.decorView.post { autoStartGauge() }
         }
 
     /** API 26~28에서만 필요한 WRITE_EXTERNAL_STORAGE 권한 */
@@ -158,8 +183,15 @@ class LiveGaugeActivity : AppCompatActivity() {
 
         // v0.5.1: 화면에 들어오자마자 측정을 자동 시작합니다(화면 녹화 동의 → 동의하면 녹화+측정,
         // 취소하면 녹화 없이 측정만 진행). 화면 회전 등으로 재생성된 경우에는 다시 묻지 않습니다.
-        if (savedInstanceState == null) {
-            window.decorView.post { autoStartGauge() }
+        // v0.6.0: 카메라 권한이 없으면 먼저 요청하고, 결과 콜백에서 이어서 자동 시작합니다.
+        shouldAutoStart = savedInstanceState == null
+        if (hasCameraPermission()) {
+            startCameraPreview()
+            if (shouldAutoStart) window.decorView.post { autoStartGauge() }
+        } else if (shouldAutoStart) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else {
+            cameraPreview.visibility = View.GONE
         }
     }
 
@@ -199,12 +231,50 @@ class LiveGaugeActivity : AppCompatActivity() {
         clockJob?.cancel()
         valueAnimator?.cancel()
         pulseAnimator?.cancel()
+        // 이 화면이 바인딩한 Preview만 해제합니다(전역 unbindAll은 MainActivity의 카메라까지 지워 버림).
+        previewUseCase?.let { cameraProvider?.unbind(it) }
+        previewUseCase = null
+        cameraProvider = null
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------------ camera background
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * v0.6.0: 실시간 카메라 배경 — 후면 카메라 Preview를 전체 화면 PreviewView에 바인딩합니다.
+     * 권한이 없거나 카메라를 시작하지 못하면 어두운 배경(#05070B)으로 자연스럽게 폴백합니다.
+     */
+    private fun startCameraPreview() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            if (isDestroyed) return@addListener
+            try {
+                val provider = future.get()
+                cameraProvider = provider
+                val preview = Preview.Builder().build()
+                preview.setSurfaceProvider(cameraPreview.surfaceProvider)
+                previewUseCase = preview
+                // unbindAll()을 쓰지 않습니다 — 공유 ProcessCameraProvider라서 MainActivity의
+                // 촬영 UseCase까지 풀려 버리기 때문입니다. 이 화면 lifecycle에만 새 Preview를 바인딩하면
+                // 이 화면이 destroy될 때 ON_DESTROY에서 자동으로 풀리고, 돌아간 MainActivity의 카메라는 그대로 살아납니다.
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                cameraPreview.visibility = View.VISIBLE
+            } catch (t: Throwable) {
+                previewUseCase = null
+                cameraProvider = null
+                cameraPreview.visibility = View.GONE
+                toast("카메라를 시작하지 못해 어두운 배경으로 진행합니다")
+            }
+        }, ContextCompat.getMainExecutor(this))
     }
 
     // ------------------------------------------------------------ setup
 
     private fun bindViews() {
+        cameraPreview = findViewById(R.id.cameraPreview)
         tvLive = findViewById(R.id.tvLive)
         tvGaugeBadge = findViewById(R.id.tvGaugeBadge)
         tvRec = findViewById(R.id.tvRec)
@@ -247,7 +317,7 @@ class LiveGaugeActivity : AppCompatActivity() {
     }
 
     private fun applySystemBarInsets() {
-        val root = findViewById<View>(R.id.gaugeRoot)
+        val root = findViewById<View>(R.id.gaugeContent)
         val l = root.paddingLeft
         val t = root.paddingTop
         val r = root.paddingRight

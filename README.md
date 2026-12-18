@@ -1,4 +1,4 @@
-# 5G SA SNAP — 5G SA 인증샷 (v0.5.2)
+# 5G SA SNAP — 5G SA 인증샷 (v0.6.0)
 
 5G SA 네트워크 환경을 한 장의 사진(또는 영상)으로 인증하는 안드로이드 앱입니다. (Kotlin · minSdk 26 · targetSdk 34)
 
@@ -25,6 +25,7 @@
 - **🎥 실시간 게이지 (릴스·쇼츠용)**: `🎥 실시간 게이지` 버튼으로 열리는 전용 다크 스튜디오 화면(`LiveGaugeActivity`).
   - 화면 녹화용 몰입형 전체 화면. 큰 애니메이션 Mbps 숫자(auto-size 36sp~84sp, `Mbps`는 숫자 아래 별도 줄이라 좁은 화면에서도 잘리지 않음 · 3초 슬라이딩 윈도, 250ms마다 갱신, 220ms 값 보간), `최고 N Mbps`, 현재 `5G SA/NSA` 뱃지, 군집도(`👥 군집도: 혼잡`), Latency·Jitter(3초마다 keep-alive 핑, 최근 3회 중앙값), 측정 시간(`00:12`), 현재 위치, 1초마다 갱신되는 타임스탬프, KT 해시태그 워터마크(`#KT5G네트워크슬라이싱 #KT5G #KTSA`).
   - **자동 화면 녹화 (v0.5.0)**: `▶ 측정 시작`을 누르면 `MediaProjectionManager.createScreenCaptureIntent()`로 화면 녹화 동의를 받은 뒤 Android 14 규격의 포그라운드 서비스 `ScreenRecordService`(`foregroundServiceType="mediaProjection"`, `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PROJECTION` 권한)가 자동으로 화면을 녹화합니다. 서비스는 `startForeground(..., FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)`을 먼저 호출한 뒤에만 `getMediaProjection()`을 호출하고, `MediaProjection.Callback` 등록 → `MediaRecorder`(`VideoSource.SURFACE`, 비디오 전용 H.264 MP4) + `VirtualDisplay` 순서로 녹화합니다. 화면에는 `● REC 00:00` 타이머가 표시되고 30초를 넘기면 `● REC 00:30 · 30초+ 달성`이 강조됩니다. `■ 측정 중지`(또는 화면 이탈 시 `onStop`)를 누르면 `MediaRecorder`·`VirtualDisplay`를 정리하고 API 29+ `IS_PENDING` 1 → 0, `MediaScannerConnection.scanFile()` 후 `"녹화 영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요!"` 토스트를 보여줍니다. 화면 녹화 동의를 취소하면 녹화 없이 속도 게이지만 진행합니다.
+  - **실시간 카메라 배경 + 하단 파형 (v0.6.0)**: 전체 화면 `PreviewView`(`scaleType=fillCenter`)에 후면 카메라 라이브 미리보기를 깔고(카메라 권한이 없으면 요청 후 거절 시 어두운 배경으로 폴백), 위·아래 투명 그라데이션 스크림(`#88000000 → #18000000 → #B0000000`)으로 가운데 현장 장면은 열어 두면서 뱃지·Mbps·하단 파형이 또렷하게 보입니다. 큰 Mbps 숫자·`Mbps`·최고 속도에는 텍스트 그림자(`#AA000000`, radius 8)를 넣었고, LATENCY / JITTER / 측정 시간은 반투명 글래스 알약 하나로 압축했습니다. `SpeedGraphView`는 하단 80dp의 컴팩트한 이퀄라이저형 라이브 파형(둥근 세로 바 60개, 위→아래 그라데이션, 피크 바·머리 점 하이라이트, `최고 N Mbps` 라벨)으로 새로 그립니다.
   - 커스텀 뷰 `SpeedGraphView` 가 250ms 샘플마다 오른쪽 끝에 점을 추가하고 최대 15초(60점)를 옆으로 스크롤하며 라인 + 그라데이션 영역 그래프를 그립니다. y축은 자동 스케일, 우측 상단에 최고 속도 표시.
   - **자동 시작·결과 반영 (v0.5.1)**: 화면에 들어오는 순간 몰입형 전체 화면을 적용하고 측정을 자동으로 시작합니다(화면 녹화 동의 체크 → 동의하면 녹화+측정, 취소하면 녹화 없이 측정만). 화면을 닫으면(✕ 또는 뒤로 가기) 세션 중 기록한 피크 다운로드 Mbps·최신 지연·지터를 `setResult(RESULT_OK)`로 돌려주고, 메인 화면의 HUD 속도·지연·지터 칸과 미리보기 HUD가 자동으로 갱신됩니다.
   - 맨 아래 `■ 측정 중지` / `▶ 다시 시작` 버튼. 중지는 언제든 가능하며 연속 측정이라 30초 이상 릴스·쇼츠 영상도 그대로 찍을 수 있습니다. 화면이 백그라운드로 가면 자동으로 멈춥니다.
@@ -39,6 +40,7 @@
 
 ## 변경 이력
 
+- **v0.6.0** — 실시간 게이지에 전체 화면 라이브 카메라 배경(CameraX `PreviewView`, 후면 카메라, 권한 거절 시 어두운 배경 폴백)과 위·아래 투명 그라데이션 스크림 추가, Mbps 텍스트 그림자·반투명 글래스 통계 알약, 하단 80dp 이퀄라이저형 라이브 파형 그래프로 개편
 - **v0.5.2** — HUD 기본 태그라인을 `KT 5G SA`로 정리하고, 공유 본문에서 `네트워크 슬라이싱 체험단` 문구를 빼 장소·군집도·측정값·필수 해시태그(`@kt.corp`)만 남김
 - **v0.5.1** — HUD 스타일 4칩을 카메라 미리보기 바로 위로 이동(칩을 누르면 아래 미리보기 HUD가 즉시 바뀜), 실시간 게이지 화면 진입 시 완전 몰입형 전체 화면 유지 + 측정 자동 시작(중지 후 `▶ 다시 시작`), 화면을 닫으면 피크 다운로드 Mbps·지연·지터를 메인 HUD 통계 칸에 자동 반영
 - **v0.5.0** — 2장 비교 합치기·비교 라벨 칩 제거, 군집도(여유·보통·혼잡·초혼잡) 칩과 HUD 4종 표시, 실시간 게이지 `Mbps` 잘림 수정 및 측정 시작 시 자동 화면 녹화(`ScreenRecordService`, MediaProjection, Movies/5G-SA-SNAP MP4 저장, REC 타이머·30초+ 달성), 유튜브용 카메라 동영상 모드(`VideoCapture` + `Recorder`, REC 배지, 갤러리 저장, 유튜브·인스타 `video/mp4` 공유)

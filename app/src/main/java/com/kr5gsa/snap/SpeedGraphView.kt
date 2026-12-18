@@ -4,9 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
 import java.util.Locale
@@ -15,9 +14,12 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 /**
- * Scrolling live speed graph for the Reels / Shorts gauge (v0.4.0).
- * Every sample (one per 250 ms) is appended at the right edge; older samples scroll left.
- * Up to 60 points (= 15 s) are shown. The y-axis auto-scales to a nice ceiling.
+ * Compact live waveform / equalizer-style speed graph for the Reels / Shorts gauge (v0.6.0).
+ *
+ * Every sample (one per 250 ms) is appended at the right edge and older samples scroll left;
+ * up to 60 points (= 15 s) are drawn as glowing rounded vertical bars growing up from the
+ * bottom baseline — like a modern live audio waveform — with a bright-to-dim gradient fill
+ * and a highlighted peak bar + glowing head dot. The y-axis auto-scales to a nice ceiling.
  */
 class SpeedGraphView @JvmOverloads constructor(
     context: Context,
@@ -28,40 +30,49 @@ class SpeedGraphView @JvmOverloads constructor(
     companion object {
         private const val MAX_POINTS = 60          // 15 s at 250 ms
         private const val ACCENT = 0xFFC8FF3D.toInt()
+        private const val ACCENT_BRIGHT = 0xFFF2FFB8.toInt()
+        private const val ACCENT_DIM = 0xFF5E8C1C.toInt()
     }
 
     private val samples = ArrayList<Float>(MAX_POINTS + 1)
     private val density = resources.displayMetrics.density
+    private val rect = RectF()
 
-    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x1FFFFFFF
-        strokeWidth = 1f * density
-    }
-    private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF
-        textSize = 11f * density
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ACCENT
-        style = Paint.Style.STROKE
-        strokeWidth = 3.5f * density
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ACCENT
+    private val floorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x33FFFFFF
         style = Paint.Style.FILL
     }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x55C8FF3D
+    private val glowSoftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x22C8FF3D
+        style = Paint.Style.FILL
+    }
+    private val glowBrightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66C8FF3D
+        style = Paint.Style.FILL
+    }
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val peakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ACCENT_BRIGHT
+        style = Paint.Style.FILL
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ACCENT_BRIGHT
         style = Paint.Style.FILL
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF
-        textSize = 13f * density
+        color = 0xBBFFFFFF.toInt()
+        textSize = 11f * density
         textAlign = Paint.Align.CENTER
+        setShadowLayer(4f * density, 0f, 1f * density, 0xCC000000.toInt())
+    }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ACCENT_BRIGHT
+        textSize = 10f * density
+        textAlign = Paint.Align.RIGHT
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        setShadowLayer(4f * density, 0f, 1.2f * density, 0xCC000000.toInt())
     }
 
     private var peakMbps = 0f
@@ -86,80 +97,92 @@ class SpeedGraphView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val padLeft = 46f * density
-        val padRight = 12f * density
-        val padTop = 30f * density
-        val padBottom = 26f * density
-        val plotL = padLeft
-        val plotR = w - padRight
-        val plotT = padTop
-        val plotB = h - padBottom
-        if (plotB - plotT < 20f * density) return
+        val edge = 2f * density
+        val baseline = h - 5f * density
+        val topLimit = 18f * density       // leaves room for the peak label above the bars
+        val plotH = baseline - topLimit
+        if (plotH < 8f * density) return
 
-        val maxVal = niceCeil(maxOf(samples.maxOrNull() ?: 0f, 10f))
+        val plotL = edge
+        val plotR = w - edge
+        val slotW = (plotR - plotL) / MAX_POINTS.toFloat()
+        val barW = slotW * 0.62f
+        val radius = barW / 2f
 
-        // grid + axis labels (0 / 25 / 50 / 75 / 100 % of the nice ceiling)
-        for (i in 0..4) {
-            val frac = i / 4f
-            val y = plotB - frac * (plotB - plotT)
-            canvas.drawLine(plotL, y, plotR, y, gridPaint)
-            canvas.drawText(formatAxis(maxVal * frac), 4f * density, y + 4f * density, axisPaint)
+        // Faint floor markers across all 60 slots (equalizer track)
+        val floorH = 2f * density
+        for (i in 0 until MAX_POINTS) {
+            val slotRight = plotR - i * slotW
+            val left = slotRight - slotW + (slotW - barW) / 2f
+            rect.set(left, baseline - floorH, left + barW, baseline)
+            canvas.drawRoundRect(rect, radius, radius, floorPaint)
         }
 
         if (samples.isEmpty()) {
             canvas.drawText(
-                "측정을 시작하면 실시간 속도 그래프가 그려집니다",
-                (plotL + plotR) / 2f, (plotT + plotB) / 2f, hintPaint
+                "측정을 시작하면 실시간 파형이 그려집니다",
+                w / 2f, baseline - plotH * 0.45f, hintPaint
             )
             return
         }
 
-        val n = samples.size
-        val step = (plotR - plotL) / (MAX_POINTS - 1).toFloat()
-        val x0 = plotR - (n - 1) * step
+        val maxVal = niceCeil(maxOf(samples.maxOrNull() ?: 0f, 10f))
 
-        val line = Path()
-        var lastX = x0
-        var lastY = plotB
-        for (i in 0 until n) {
-            val x = x0 + i * step
-            val frac = (samples[i] / maxVal).coerceIn(0f, 1f)
-            val y = plotB - frac * (plotB - plotT)
-            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
-            lastX = x
-            lastY = y
-        }
-
-        val area = Path(line).apply {
-            lineTo(lastX, plotB)
-            lineTo(x0, plotB)
-            close()
-        }
-        fillPaint.shader = LinearGradient(
-            0f, plotT, 0f, plotB,
-            intArrayOf(0x66C8FF3D, 0x22C8FF3D, 0x00C8FF3D),
-            floatArrayOf(0f, 0.55f, 1f),
+        // Shared vertical gradient: bright lime top → accent middle → dim base
+        barPaint.shader = LinearGradient(
+            0f, topLimit, 0f, baseline,
+            intArrayOf(ACCENT_BRIGHT, ACCENT, ACCENT_DIM),
+            floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawPath(area, fillPaint)
-        canvas.drawPath(line, linePaint)
 
-        // glow + head dot at the newest sample
-        canvas.drawCircle(lastX, lastY, 10f * density, glowPaint)
-        canvas.drawCircle(lastX, lastY, 4.5f * density, dotPaint)
+        val n = samples.size
+        var peakIndex = -1
+        var peakValue = 0f
+        for (i in 0 until n) {
+            if (samples[i] >= peakValue) {
+                peakValue = samples[i]
+                peakIndex = i
+            }
+        }
 
-        // peak label (top-right)
+        for (i in 0 until n) {
+            val frac = (samples[i] / maxVal).coerceIn(0f, 1f)
+            val barH = (frac * plotH).coerceAtLeast(3f * density)
+            val slotRight = plotR - (n - 1 - i) * slotW
+            val left = slotRight - slotW + (slotW - barW) / 2f
+            val top = baseline - barH
+            val isPeak = i == peakIndex && peakValue > 0f
+            rect.set(left, top, left + barW, baseline)
+
+            if (isPeak) {
+                // Peak highlight: soft glow halo, bright solid bar and glowing head dot
+                val pad = 2f * density
+                rect.set(left - pad, top - pad, left + barW + pad, baseline)
+                canvas.drawRoundRect(rect, radius + pad, radius + pad, glowBrightPaint)
+                rect.set(left, top, left + barW, baseline)
+                canvas.drawRoundRect(rect, radius, radius, peakPaint)
+                val cx = left + barW / 2f
+                canvas.drawCircle(cx, top, 5.5f * density, glowBrightPaint)
+                canvas.drawCircle(cx, top, 2.2f * density, dotPaint)
+            } else {
+                // Soft outer glow + glowing gradient bar
+                val pad = 1f * density
+                rect.set(left - pad, top - pad, left + barW + pad, baseline)
+                canvas.drawRoundRect(rect, radius + pad, radius + pad, glowSoftPaint)
+                rect.set(left, top, left + barW, baseline)
+                canvas.drawRoundRect(rect, radius, radius, barPaint)
+            }
+        }
+
+        // Peak label (top-right)
         if (peakMbps > 0f) {
-            axisPaint.textAlign = Paint.Align.RIGHT
-            axisPaint.color = ACCENT
-            canvas.drawText(String.format(Locale.US, "최고 %.0f Mbps", peakMbps), plotR, 16f * density, axisPaint)
-            axisPaint.textAlign = Paint.Align.LEFT
-            axisPaint.color = 0x66FFFFFF
+            canvas.drawText(
+                String.format(Locale.US, "최고 %.0f Mbps", peakMbps),
+                plotR, 11f * density, labelPaint
+            )
         }
     }
-
-    private fun formatAxis(v: Float): String =
-        if (v >= 100f) String.format(Locale.US, "%.0f", v) else String.format(Locale.US, "%.1f", v)
 
     private fun niceCeil(v: Float): Float {
         val target = maxOf(v * 1.12f, 10f).toDouble()
