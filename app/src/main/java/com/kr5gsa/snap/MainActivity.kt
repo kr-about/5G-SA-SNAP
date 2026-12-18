@@ -637,12 +637,11 @@ class MainActivity : AppCompatActivity() {
         val jit = cleanValue(editJitter.text.toString())
         val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
         val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
-        val tagline = editTagline.text.toString().trim().ifBlank { DEFAULT_TAGLINE }
         return buildString {
-            appendLine(tagline)
-            appendLine("👥 ${congestion.label}")
             appendLine("📍 $loc")
+            appendLine("👥 ${congestion.label}")
             appendLine("⚡ 다운로드 ${dl} Mbps · 지연 ${lat} ms · 지터 ${jit} ms")
+            appendLine()
             if (includeMention && mention.isNotEmpty()) appendLine(mention)
             append(tags)
         }.trim()

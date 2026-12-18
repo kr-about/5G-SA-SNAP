@@ -33,7 +33,7 @@ enum class CongestionLevel(
     VERY_BUSY("초혼잡", "군집도: 초혼잡", 0xFFFF2D55.toInt(), 0xFFFFFFFF.toInt())
 }
 
-const val DEFAULT_TAGLINE = "KT 5G SA 네트워크 슬라이싱 체험단"
+const val DEFAULT_TAGLINE = "KT 5G SA"
 
 data class HudData(
     val badge: String = "5G SA 단독모드",
