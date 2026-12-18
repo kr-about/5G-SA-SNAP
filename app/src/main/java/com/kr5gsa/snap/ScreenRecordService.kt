@@ -159,7 +159,7 @@ class ScreenRecordService : Service() {
                 "화면 녹화",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "실시간 게이지 화면 녹화 상태"
+                description = "라이브 속도캠 화면 녹화 상태"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -176,7 +176,7 @@ class ScreenRecordService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_rec)
             .setContentTitle("5G SA SNAP 화면 녹화 중")
-            .setContentText("실시간 게이지 측정 화면을 녹화하고 있어요")
+            .setContentText("라이브 속도캠 측정 화면을 녹화하고 있어요")
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

@@ -41,22 +41,26 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Reels / Shorts 용 실시간 게이지 모드 (v0.5.0).
+ * Reels / Shorts 용 라이브 속도캠(실시간 게이지) 모드 (v0.5.0, v0.7.0 개편).
  *
  * A dark, full-screen "studio" gauge designed to be screen-recorded for 30 s+:
  *  - huge animated Mbps readout (3-second sliding-window throughput, refreshed every 250 ms)
- *  - latency / jitter, 5G SA / NSA badge, congestion level, location, live timestamp and KT hashtag watermark
+ *  - latency / jitter, 5G SA / NSA badge, congestion level, location and live timestamp
  *  - real-time scrolling speed graph ([SpeedGraphView])
  *  - 측정 시작 / 중지 button at the bottom
  *
  * v0.6.0: 전체 화면 `PreviewView`로 후면 카메라 라이브 배경을 깔고(권한 없으면 어두운 배경 폴백),
  * 위·아래 투명 그라데이션 스크림으로 가운데 현장 장면은 열어 두면서 뱃지·Mbps·하단 파형이 또렷하게
  * 보이도록 했습니다. `SpeedGraphView`는 하단 80dp의 컴팩트한 이퀄라이저형 라이브 파형으로 바꾸고
- * LATENCY / JITTER / 측정 시간은 반투명 글래스 알약 하나로 묶었습니다.
+ * LATENCY / JITTER / ELAPSED는 반투명 글래스 알약 하나로 묶었습니다.
  *
  * v0.5.0: `▶ 측정 시작`을 누르면 MediaProjection 동의를 받은 뒤 [ScreenRecordService]가 화면을 자동 녹화하고
  * `● REC 00:00` 타이머를 표시합니다(30초 달성 시 `30초+ 달성` 강조). `■ 측정 중지` 또는 onStop 시 녹화를
  * 종료해 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장합니다.
+ *
+ * v0.7.0: 프로급 5G 텔레메트리 카메라 감성으로 정리 — 화면에 박혀 있던 해시태그 워터마크
+ * (`#KT5G네트워크슬라이싱 #KT5G #KTSA`)와 하단 안내 문구를 걷어내 녹화 영상에 측정값만 깔끔하게 남습니다.
+ * 해시태그는 공유할 때 [MainActivity]가 캡션과 함께 클립보드로 복사해 줍니다.
  *
  * v0.5.1: 화면에 들어오는 순간 완전 몰입형 전체 화면을 다시 적용하고 측정을 자동 시작합니다
  * (MediaProjection 동의 창 → 동의하면 녹화+측정, 취소하면 녹화 없이 측정만). 중지 후에는 `▶ 다시 시작`으로
@@ -66,7 +70,6 @@ class LiveGaugeActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_LOCATION = "extra_location"
-        const val EXTRA_HASHTAGS = "extra_hashtags"
         const val EXTRA_CONGESTION = "extra_congestion"
 
         /** v0.5.1: 종료 시 MainActivity로 돌려주는 측정 결과 키 */
@@ -94,7 +97,6 @@ class LiveGaugeActivity : AppCompatActivity() {
     private lateinit var tvLocation: TextView
     private lateinit var tvCongestion: TextView
     private lateinit var tvClock: TextView
-    private lateinit var tvWatermark: TextView
     private lateinit var btnStartStop: MaterialButton
 
     private var running = false
@@ -170,11 +172,10 @@ class LiveGaugeActivity : AppCompatActivity() {
         bindViews()
         applySystemBarInsets()
 
-        tvWatermark.text = hashtagsText()
         showLocation(intent.getStringExtra(EXTRA_LOCATION).orEmpty().trim())
         showCongestion(intent.getStringExtra(EXTRA_CONGESTION).orEmpty().trim())
         tvMbps.text = "0"
-        tvPeak.text = "최고 0 Mbps"
+        tvPeak.text = "PEAK 0 Mbps"
         tvRec.visibility = View.GONE
 
         btnStartStop.setOnClickListener { toggleGauge() }
@@ -287,7 +288,6 @@ class LiveGaugeActivity : AppCompatActivity() {
         tvLocation = findViewById(R.id.tvLocation)
         tvCongestion = findViewById(R.id.tvCongestion)
         tvClock = findViewById(R.id.tvClock)
-        tvWatermark = findViewById(R.id.tvWatermark)
         btnStartStop = findViewById(R.id.btnGaugeStartStop)
     }
 
@@ -329,14 +329,6 @@ class LiveGaugeActivity : AppCompatActivity() {
             v.setPadding(l + sb.left, t + sb.top, r + sb.right, b + sb.bottom)
             insets
         }
-    }
-
-    private fun hashtagsText(): String {
-        val fromIntent = intent.getStringExtra(EXTRA_HASHTAGS).orEmpty().trim()
-        if (fromIntent.isNotEmpty()) return fromIntent
-        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE)
-        return prefs.getString(MainActivity.KEY_HASHTAGS, MainActivity.DEFAULT_HASHTAGS).orEmpty().trim()
-            .ifEmpty { MainActivity.DEFAULT_HASHTAGS }
     }
 
     private fun showLocation(location: String) {
@@ -472,7 +464,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         prevRtt = null
         speedGraph.reset()
         tvMbps.text = "0"
-        tvPeak.text = "최고 0 Mbps"
+        tvPeak.text = "PEAK 0 Mbps"
         tvLatency.text = "… ms"
         tvJitter.text = "… ms"
         tvElapsed.text = "00:00"
@@ -490,7 +482,7 @@ class LiveGaugeActivity : AppCompatActivity() {
                     if (peakMbps > resultPeakMbps) resultPeakMbps = peakMbps
                     speedGraph.addSample(sample.mbps.toFloat())
                     animateValue(sample.mbps)
-                    tvPeak.text = String.format(Locale.US, "최고 %.0f Mbps", peakMbps)
+                    tvPeak.text = String.format(Locale.US, "PEAK %.0f Mbps", peakMbps)
                     tvElapsed.text = formatElapsed(sample.elapsedSec)
                 }
             } catch (c: CancellationException) {

@@ -66,12 +66,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
-                android:letterSpacing="0.08"
+                android:letterSpacing="0.14"
                 android:shadowColor="#AA000000"
                 android:shadowRadius="8"
-                android:text="KT 5G SA 실시간 속도"
+                android:text="SPEED TELEMETRY"
                 android:textColor="@color/text_primary"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvGaugeBadge"
@@ -146,9 +147,10 @@
             android:shadowColor="#AA000000"
             android:shadowRadius="8"
             android:singleLine="true"
+            android:letterSpacing="0.22"
             android:text="Mbps"
             android:textColor="@color/text_primary"
-            android:textSize="22sp"
+            android:textSize="20sp"
             android:textStyle="bold" />
 
         <TextView
@@ -161,20 +163,23 @@
             android:shadowColor="#AA000000"
             android:shadowRadius="8"
             android:singleLine="true"
-            android:text="최고 0 Mbps"
+            android:letterSpacing="0.08"
+            android:text="PEAK 0 Mbps"
             android:textColor="@color/text_primary"
-            android:textSize="14sp" />
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:gravity="center"
+            android:letterSpacing="0.12"
             android:shadowColor="#AA000000"
             android:shadowRadius="8"
-            android:text="3초 이동평균 · 250ms마다 갱신 · 6개 스트림"
+            android:text="3-SEC ROLLING AVG · 6 STREAMS · 250 MS REFRESH"
             android:textColor="@color/muted"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <!-- Compact semi-transparent glass pill: Latency / Jitter / elapsed -->
         <LinearLayout
@@ -272,7 +277,7 @@
                     android:letterSpacing="0.08"
                     android:shadowColor="#AA000000"
                     android:shadowRadius="6"
-                    android:text="측정 시간"
+                    android:text="ELAPSED"
                     android:textColor="@color/muted"
                     android:textSize="9sp" />
 
@@ -349,42 +354,18 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- KT hashtag watermark -->
-        <TextView
-            android:id="@+id/tvWatermark"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:ellipsize="end"
-            android:letterSpacing="0.03"
-            android:shadowColor="#CC000000"
-            android:shadowRadius="8"
-            android:singleLine="true"
-            android:text="#KT5G네트워크슬라이싱 #KT5G #KTSA"
-            android:textColor="@color/accent"
-            android:textSize="12sp" />
-
+        <!-- v0.7.0: 해시태그 워터마크 제거 — 녹화 영상에는 측정값만 깔끔하게 남습니다.
+             해시태그(#KT5G네트워크슬라이싱 #KT5G #KTSA)는 공유할 때 캡션과 함께 클립보드로 복사됩니다. -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnGaugeStartStop"
             style="@style/Widget.Material3.Button"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:text="▶  측정 시작"
             android:textColor="#0B0D10"
             android:textSize="18sp"
             android:textStyle="bold"
             app:backgroundTint="@color/accent" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center"
-            android:shadowColor="#CC000000"
-            android:shadowRadius="8"
-            android:text="측정 시작 시 자동 화면 녹화 · 중지하면 갤러리(Movies/5G-SA-SNAP)에 저장 · 30초 권장"
-            android:textColor="@color/muted"
-            android:textSize="11sp" />
     </LinearLayout>
 </FrameLayout>

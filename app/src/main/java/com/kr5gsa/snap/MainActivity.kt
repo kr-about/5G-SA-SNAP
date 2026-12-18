@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
         private const val TAG = "5GSASnap"
         const val PREFS_NAME = "sa_snap_prefs"
         private const val KEY_GUIDE_SEEN = "usage_guide_seen_v3"
+        // 저장 키 이름은 v0.6.0까지 쓰던 값을 그대로 유지합니다(사용자가 저장해 둔 해시태그·멘션이 끊기지 않도록).
         const val KEY_HASHTAGS = "mission_hashtags"
         private const val KEY_MENTION = "mission_mention"
         const val DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
@@ -86,8 +87,8 @@ class MainActivity : AppCompatActivity() {
         private const val REC_COLOR = 0xFFFF5A3C.toInt()
         private const val REC_GOAL_SEC = 30
 
-        /** KT 5G SA 네트워크 슬라이싱 체험단 지정 장소 20곳 (전단지 기준) */
-        val MISSION_SPOTS = listOf(
+        /** 5G SA 현장 스팟 20곳 (전단지 기준) */
+        val SPOTS = listOf(
             "서울 명동 일대",
             "서울 광화문광장",
             "서울 잠실 롯데월드타워",
@@ -110,20 +111,20 @@ class MainActivity : AppCompatActivity() {
             "부산 해운대 해수욕장"
         )
 
-        /** 채널별 미션 조건 (KT 체험단 전단지 기준) */
-        const val MISSION_GUIDE =
-            "체험기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n" +
+        /** 채널별 업로드 팁 (KT 5G SA 전단지 기준) */
+        const val UPLOAD_TIPS =
+            "업로드 기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n" +
                 "• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n" +
                 "• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n" +
-                "• 유튜브 — 체험 장면 촬영 · 쇼츠 또는 가로형 영상 30초+\n" +
-                "• 공통 — 필수 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
+                "• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n" +
+                "• 공통 — 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
     }
 
     /** SNS 바로 공유 대상: 인스타 / 블로그 / 유튜브 */
-    enum class ShareChannel(val label: String, val packageName: String, val mission: String) {
-        INSTAGRAM("인스타", "com.instagram.android", "사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그"),
-        BLOG("블로그", "com.nhn.android.blog", "직접 찍은 사진 8장 · 1,000자+ (공백 제외)"),
-        YOUTUBE("유튜브", "com.google.android.youtube", "체험 장면 촬영 · 쇼츠 또는 가로형 영상 30초+")
+    enum class ShareChannel(val label: String, val packageName: String) {
+        INSTAGRAM("인스타", "com.instagram.android"),
+        BLOG("블로그", "com.nhn.android.blog"),
+        YOUTUBE("유튜브", "com.google.android.youtube")
     }
 
     private enum class CaptureMode { PHOTO, VIDEO }
@@ -169,9 +170,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnShareBlog: MaterialButton
     private lateinit var btnShareYoutube: MaterialButton
     private lateinit var btnCopyTags: MaterialButton
-    private lateinit var btnToggleMission: TextView
-    private lateinit var missionPanel: View
-    private lateinit var missionText: TextView
+    private lateinit var btnToggleTips: TextView
+    private lateinit var tipsPanel: View
+    private lateinit var tipsText: TextView
     private lateinit var btnLiveGauge: MaterialButton
     private lateinit var textPhotoCount: TextView
     private lateinit var btnResetPhotoCount: TextView
@@ -202,7 +203,7 @@ class MainActivity : AppCompatActivity() {
     private var recordedVideoUri: Uri? = null
 
     private var congestion: CongestionLevel = CongestionLevel.QUIET
-    private var missionExpanded = false
+    private var tipsExpanded = false
     private var hudStyle: HudStyle = HudStyle.NRC_BOLD
     private var network: NetworkMonitor.Snapshot =
         NetworkMonitor.Snapshot("5G SA", "네트워크 감지 중", "잠시만 기다려 주세요.", true, true, true)
@@ -241,7 +242,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    /** v0.5.1: 실시간 게이지 화면이 측정값을 돌려주면 HUD 입력칸에 자동 반영합니다. */
+    /** v0.5.1: 라이브 속도캠 화면이 측정값을 돌려주면 HUD 입력칸에 자동 반영합니다. */
     private val liveGaugeLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode != RESULT_OK) return@registerForActivityResult
@@ -269,7 +270,7 @@ class MainActivity : AppCompatActivity() {
         setupPreviewSize()
         setupChips()
         setupListeners()
-        loadMissionSettings()
+        loadShareSettings()
         updatePhotoCounterUi()
 
         timestamp = nowStamp()
@@ -352,9 +353,9 @@ class MainActivity : AppCompatActivity() {
         btnShareBlog = findViewById(R.id.btnShareBlog)
         btnShareYoutube = findViewById(R.id.btnShareYoutube)
         btnCopyTags = findViewById(R.id.btnCopyTags)
-        btnToggleMission = findViewById(R.id.btnToggleMission)
-        missionPanel = findViewById(R.id.missionPanel)
-        missionText = findViewById(R.id.missionText)
+        btnToggleTips = findViewById(R.id.btnToggleTips)
+        tipsPanel = findViewById(R.id.tipsPanel)
+        tipsText = findViewById(R.id.tipsText)
         btnLiveGauge = findViewById(R.id.btnLiveGauge)
         textPhotoCount = findViewById(R.id.textPhotoCount)
         btnResetPhotoCount = findViewById(R.id.btnResetPhotoCount)
@@ -425,7 +426,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateCongestionDesc() {
         textCongestionDesc.text =
-            "선택: ${congestion.label}  ·  칩을 누르면 인증샷 HUD와 캡션에 바로 표시돼요."
+            "선택: ${congestion.label}  ·  칩을 누르면 HUD와 캡션에 바로 표시돼요."
     }
 
     private fun setupListeners() {
@@ -449,7 +450,7 @@ class MainActivity : AppCompatActivity() {
         btnShareBlog.setOnClickListener { shareToChannel(ShareChannel.BLOG) }
         btnShareYoutube.setOnClickListener { shareToChannel(ShareChannel.YOUTUBE) }
         btnCopyTags.setOnClickListener { copyTags() }
-        btnToggleMission.setOnClickListener { toggleMission() }
+        btnToggleTips.setOnClickListener { toggleTips() }
         btnResetPhotoCount.setOnClickListener { confirmResetPhotoCount() }
         btnLiveGauge.setOnClickListener { openLiveGauge() }
 
@@ -461,8 +462,8 @@ class MainActivity : AppCompatActivity() {
             updateSpotSummary()
             updateHud()
         }
-        editHashtags.doAfterTextChanged { saveMissionSettings() }
-        editMention.doAfterTextChanged { saveMissionSettings() }
+        editHashtags.doAfterTextChanged { saveShareSettings() }
+        editMention.doAfterTextChanged { saveShareSettings() }
     }
 
     // ------------------------------------------------------------ permissions + network
@@ -507,10 +508,10 @@ class MainActivity : AppCompatActivity() {
     private fun showUsageGuide() {
         val message = listOf(
             "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드. 앞 2초를 버리고 최고 3초 구간 속도(피크)를 보여줘요.",
-            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일과 군집도(여유·보통·혼잡·초혼잡) 칩을 선택하면 인증샷 HUD와 캡션에 바로 표시돼요. 태그라인도 바꿀 수 있어요.",
+            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일과 군집도(여유·보통·혼잡·초혼잡) 칩을 선택하면 HUD와 캡션에 바로 표시돼요. 태그라인도 바꿀 수 있어요.",
             "3)  🎬 동영상 모드 — 위의 [📷 사진 모드 | 🎬 동영상 모드]에서 동영상 모드로 바꾸고 '🎬 녹화 시작'을 누르면 30초+ 카메라 영상이 갤러리(Movies/5G-SA-SNAP)에 자동 저장되고 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
-            "4)  📍 지정 장소 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓이고, 사진·영상을 갤러리에 저장할 때마다 오늘 기록이 +1 돼요.",
-            "5)  🎥 실시간 게이지 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요."
+            "4)  📍 주요 스팟 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓이고, 사진·영상을 갤러리에 저장할 때마다 오늘의 기록이 +1 돼요.",
+            "5)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
@@ -519,18 +520,18 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ------------------------------------------------------------ mission settings / SNS share
+    // ------------------------------------------------------------ share settings / SNS share
 
-    private fun loadMissionSettings() {
+    private fun loadShareSettings() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         editHashtags.setText(prefs.getString(KEY_HASHTAGS, DEFAULT_HASHTAGS) ?: DEFAULT_HASHTAGS)
         editMention.setText(prefs.getString(KEY_MENTION, DEFAULT_MENTION) ?: DEFAULT_MENTION)
-        missionText.text = MISSION_GUIDE
+        tipsText.text = UPLOAD_TIPS
         updateSpotSummary()
         updateSpotButton()
     }
 
-    private fun saveMissionSettings() {
+    private fun saveShareSettings() {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putString(KEY_HASHTAGS, editHashtags.text.toString())
             .putString(KEY_MENTION, editMention.text.toString())
@@ -539,7 +540,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSpotSummary() {
         val loc = editLocation.text.toString().trim()
-        textSpotSummary.text = if (loc.isEmpty()) "지정 장소  ·  미선택" else "지정 장소  ·  $loc"
+        textSpotSummary.text = if (loc.isEmpty()) "현장 스팟  ·  미선택" else "현장 스팟  ·  $loc"
     }
 
     /**
@@ -548,14 +549,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showSpotPicker() {
         val visited = visitedSpots()
-        val checked = BooleanArray(MISSION_SPOTS.size) { MISSION_SPOTS[it] in visited }
+        val checked = BooleanArray(SPOTS.size) { SPOTS[it] in visited }
         val working = visited.toMutableSet()
         var openLocationPicker = false
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("지정 장소 체크리스트 (20곳) · 완료 ${visited.count { it in MISSION_SPOTS }}/20")
-            .setMultiChoiceItems(MISSION_SPOTS.toTypedArray(), checked) { _, which, isChecked ->
-                val spot = MISSION_SPOTS[which]
+            .setTitle("주요 스팟 체크리스트 (20곳) · 완료 ${visited.count { it in SPOTS }}/20")
+            .setMultiChoiceItems(SPOTS.toTypedArray(), checked) { _, which, isChecked ->
+                val spot = SPOTS[which]
                 if (isChecked) {
                     working.add(spot)
                     editLocation.setText(spot)
@@ -586,15 +587,15 @@ class MainActivity : AppCompatActivity() {
     /** 방문 체크 없이 사진에 표시할 현재 장소만 고르는 단일 선택 목록 */
     private fun showLocationOnlyPicker() {
         val current = editLocation.text.toString().trim()
-        val checked = MISSION_SPOTS.indexOf(current)
+        val checked = SPOTS.indexOf(current)
         MaterialAlertDialogBuilder(this)
-            .setTitle("현재 위치로 지정할 장소 (20곳)")
-            .setSingleChoiceItems(MISSION_SPOTS.toTypedArray(), checked) { dialog, which ->
-                editLocation.setText(MISSION_SPOTS[which])
+            .setTitle("현재 위치로 지정할 스팟 (20곳)")
+            .setSingleChoiceItems(SPOTS.toTypedArray(), checked) { dialog, which ->
+                editLocation.setText(SPOTS[which])
                 updateSpotSummary()
                 updateHud()
                 dialog.dismiss()
-                toast("지정 장소: ${MISSION_SPOTS[which]}")
+                toast("현장 스팟: ${SPOTS[which]}")
             }
             .setNegativeButton("닫기", null)
             .show()
@@ -606,7 +607,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveVisitedSpots(spots: Set<String>) {
-        val valid = HashSet(spots.filter { it in MISSION_SPOTS })
+        val valid = HashSet(spots.filter { it in SPOTS })
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putStringSet(KEY_VISITED_SPOTS, valid)
             .apply()
@@ -614,15 +615,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSpotButton() {
-        val done = visitedSpots().count { it in MISSION_SPOTS }
-        btnPickSpot.text = "📍 지정 장소 선택 (20곳) · 완료 ${done}/20"
+        val done = visitedSpots().count { it in SPOTS }
+        btnPickSpot.text = "📍 주요 스팟 선택 (20곳) · 완료 ${done}/20"
     }
 
-    private fun toggleMission() {
-        missionExpanded = !missionExpanded
-        missionPanel.visibility = if (missionExpanded) View.VISIBLE else View.GONE
-        btnToggleMission.text =
-            if (missionExpanded) "▴ 채널별 미션 조건 접기" else "▾ 채널별 미션 조건 보기"
+    private fun toggleTips() {
+        tipsExpanded = !tipsExpanded
+        tipsPanel.visibility = if (tipsExpanded) View.VISIBLE else View.GONE
+        btnToggleTips.text =
+            if (tipsExpanded) "▴ 채널별 업로드 팁 접기" else "▾ 채널별 업로드 팁 보기"
     }
 
     private fun copyToClipboard(label: String, text: String) {
@@ -651,8 +652,8 @@ class MainActivity : AppCompatActivity() {
         val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
         val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
         val text = if (mention.isNotEmpty()) "$mention\n$tags" else tags
-        copyToClipboard("5G SA SNAP 필수 태그", text)
-        toast("필수 태그를 복사했어요")
+        copyToClipboard("5G SA SNAP 해시태그", text)
+        toast("해시태그를 복사했어요")
     }
 
     private fun shareToChannel(channel: ShareChannel) {
@@ -1410,18 +1411,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ------------------------------------------------------------ live gauge (Reels / Shorts)
+    // ------------------------------------------------------------ live speed cam (Reels / Shorts)
 
     private fun openLiveGauge() {
         val intent = Intent(this, LiveGaugeActivity::class.java).apply {
             putExtra(LiveGaugeActivity.EXTRA_LOCATION, editLocation.text.toString().trim())
-            putExtra(LiveGaugeActivity.EXTRA_HASHTAGS, editHashtags.text.toString().trim())
             putExtra(LiveGaugeActivity.EXTRA_CONGESTION, congestion.label)
         }
         liveGaugeLauncher.launch(intent)
     }
 
-    /** v0.5.1: 실시간 게이지 화면에서 돌아온 측정값(피크 Mbps·지연·지터)을 HUD 입력칸에 자동 반영 */
+    /** v0.7.0: 라이브 속도캠 화면에서 돌아온 측정값(피크 Mbps·지연·지터)을 HUD 입력칸에 자동 반영 */
     private fun applyLiveGaugeResult(data: Intent) {
         val parts = ArrayList<String>()
         if (data.hasExtra(LiveGaugeActivity.EXTRA_RESULT_DOWNLOAD)) {
@@ -1448,9 +1448,9 @@ class MainActivity : AppCompatActivity() {
         }
         if (parts.isEmpty()) return
         measureProgress.progress = 100
-        measureStatus.text = "게이지 측정 반영 · " + parts.joinToString(" / ")
+        measureStatus.text = "라이브 속도캠 측정 반영 · " + parts.joinToString(" / ")
         updateHud()
-        toast("실시간 게이지 측정값을 HUD에 반영했습니다")
+        toast("라이브 속도캠 측정값을 HUD에 반영했습니다")
     }
 
     // ------------------------------------------------------------ today's photo counter
@@ -1492,7 +1492,7 @@ class MainActivity : AppCompatActivity() {
     private fun updatePhotoCounterUi() {
         val n = photoCountToday()
         val v = videoCountToday()
-        textPhotoCount.text = "오늘 찍은 인증샷  ·  사진 ${n}장 · 영상 ${v}편"
+        textPhotoCount.text = "오늘의 기록  ·  사진 ${n}장 · 영상 ${v}편"
         val insta = n.coerceAtMost(INSTA_PHOTO_GOAL)
         val blog = n.coerceAtMost(BLOG_PHOTO_GOAL)
         progressInsta.max = INSTA_PHOTO_GOAL
@@ -1513,12 +1513,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmResetPhotoCount() {
         MaterialAlertDialogBuilder(this)
-            .setTitle("오늘 찍은 인증샷 기록 초기화")
+            .setTitle("오늘의 기록 초기화")
             .setMessage("오늘 저장한 사진·영상 숫자를 0으로 되돌릴까요? 갤러리에 저장된 사진과 영상은 지워지지 않습니다.")
             .setPositiveButton("초기화") { _, _ ->
                 setPhotoCountToday(0)
                 setVideoCountToday(0)
-                toast("오늘 찍은 인증샷 기록을 초기화했습니다")
+                toast("오늘의 기록을 초기화했습니다")
             }
             .setNegativeButton("취소", null)
             .show()

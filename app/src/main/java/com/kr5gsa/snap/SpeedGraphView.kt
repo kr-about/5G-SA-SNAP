@@ -178,7 +178,7 @@ class SpeedGraphView @JvmOverloads constructor(
         // Peak label (top-right)
         if (peakMbps > 0f) {
             canvas.drawText(
-                String.format(Locale.US, "최고 %.0f Mbps", peakMbps),
+                String.format(Locale.US, "PEAK %.0f Mbps", peakMbps),
                 plotR, 11f * density, labelPaint
             )
         }

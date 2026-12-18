@@ -20,7 +20,7 @@ enum class HudStyle(val label: String) {
     MINIMAL("미니멀")
 }
 
-/** 인증 현장의 군집도(혼잡도) — 칩 한 번으로 HUD와 캡션에 표시됩니다. */
+/** 현장의 군집도(혼잡도) — 칩 한 번으로 HUD와 캡션에 표시됩니다. */
 enum class CongestionLevel(
     val chip: String,
     val label: String,
@@ -209,7 +209,6 @@ object HudRenderer {
         val pillW = (badgePaint.measureText(badgeText) + 72f).coerceIn(260f, 560f)
         c.drawRoundRect(RectF(56f, 56f, 56f + pillW, 136f), 40f, 40f, fill(VOLT))
         centeredFit(c, badgeText, 56f + pillW / 2f, 96f, badgePaint, pillW - 36f)
-        fitText(c, "5G SA 인증샷", 1024f, 108f, text(32f, 0xD9FFFFFF.toInt()), 420f, alignRight = true)
 
         // tagline
         fitText(c, d.tagline, 60f, 842f, text(46f, 0xF2FFFFFF.toInt()), 960f)
@@ -263,7 +262,6 @@ object HudRenderer {
         c.drawRoundRect(badgeRect, 40f, 40f, stroke(0x4DFFFFFF, 2f))
         c.drawCircle(98f, 96f, 11f, fill(ORANGE))
         fitText(c, badgeText, 122f, 110f, badgePaint, badgeW - 92f)
-        fitText(c, "5G SA 인증샷", 1024f, 104f, text(30f, 0xD9FFFFFF.toInt()), 400f, alignRight = true)
 
         // main glass card
         val card = RectF(48f, 786f, 1032f, 1304f)
@@ -354,7 +352,6 @@ object HudRenderer {
         val badgeRect = RectF(56f, 56f, 56f + badgeW, 134f)
         c.drawRoundRect(badgeRect, 39f, 39f, fill(0xD9101418.toInt()))
         centeredFit(c, badgeText, 56f + badgeW / 2f, 95f, badgePaint, badgeW - 36f)
-        fitText(c, "5G SA 인증샷", 1024f, 104f, text(30f, 0xE6FFFFFF.toInt()), 400f, alignRight = true)
 
         // ivory ticket with notch cut-outs
         val cutY = 1040f
@@ -422,7 +419,6 @@ object HudRenderer {
 
         c.drawRect(56f, 58f, 64f, 114f, fill(Color.WHITE))
         fitText(c, d.badge.ifBlank { "5G SA 단독모드" }, 86f, 104f, text(40f, Color.WHITE, 1, 0.12f), 620f)
-        fitText(c, "5G SA 인증샷", 1024f, 100f, text(26f, 0xB3FFFFFF.toInt(), 2, 0.12f), 320f, alignRight = true)
 
         fitText(c, d.tagline, 64f, 966f, text(38f, 0xF2FFFFFF.toInt(), 2), 940f)
         val prefix = "${d.badge.ifBlank { "5G SA 단독모드" }}  ·  "

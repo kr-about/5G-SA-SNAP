@@ -42,7 +42,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="5G SA 인증샷 · 한 장으로 끝내는 네트워크 인증"
+                    android:text="5G SA 텔레메트리 카메라 · 속도·지연·혼잡을 한 장에"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -398,17 +398,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="칩을 누르면 인증샷 HUD와 캡션에 '군집도: 여유'처럼 바로 표시돼요."
+            android:text="칩을 누르면 HUD와 캡션에 '군집도: 여유'처럼 바로 표시돼요."
             android:textColor="@color/muted"
             android:textSize="12sp" />
 
-        <!-- Experimenter mission & SNS share -->
+        <!-- On-site spots & SNS share -->
         <TextView
             style="@style/SectionTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:text="체험단 미션 · SNS 공유" />
+            android:text="현장 스팟 · SNS 공유" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -456,7 +456,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="지정 장소  ·  미선택"
+                android:text="현장 스팟  ·  미선택"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
@@ -466,7 +466,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="8dp"
-                android:text="📍 지정 장소 선택 (20곳) · 완료 0/20"
+                android:text="📍 주요 스팟 선택 (20곳) · 완료 0/20"
                 android:textColor="@color/accent"
                 android:textSize="14sp"
                 app:strokeColor="@color/stroke" />
@@ -489,7 +489,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="오늘 찍은 인증샷  ·  0장"
+                    android:text="오늘의 기록  ·  0장"
                     android:textColor="@color/accent"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -573,7 +573,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="갤러리에 저장할 때마다 오늘 찍은 인증샷이 자동으로 +1 돼요."
+                android:text="갤러리에 저장할 때마다 오늘의 기록이 자동으로 +1 돼요."
                 android:textColor="@color/muted"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -635,25 +635,25 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:text="필수 태그 복사"
+            android:text="해시태그 복사"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
             app:strokeColor="@color/stroke" />
 
         <TextView
-            android:id="@+id/btnToggleMission"
+            android:id="@+id/btnToggleTips"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:paddingTop="8dp"
             android:paddingBottom="8dp"
-            android:text="▾ 채널별 미션 조건 보기"
+            android:text="▾ 채널별 업로드 팁 보기"
             android:textColor="@color/accent"
             android:textSize="13sp"
             android:textStyle="bold" />
 
         <LinearLayout
-            android:id="@+id/missionPanel"
+            android:id="@+id/tipsPanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_panel"
@@ -662,11 +662,11 @@
             android:visibility="gone">
 
             <TextView
-                android:id="@+id/missionText"
+                android:id="@+id/tipsText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:lineSpacingExtra="4dp"
-                android:text="체험기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n• 유튜브 — 체험 장면 촬영 · 쇼츠 또는 가로형 영상 30초+\n• 공통 — 필수 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
+                android:text="업로드 기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n• 공통 — 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
         </LinearLayout>
@@ -731,7 +731,7 @@
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:layout_marginTop="8dp"
-            android:text="🎥 실시간 게이지 (릴스·쇼츠용)"
+            android:text="🎥 라이브 속도캠 (릴스·쇼츠용)"
             android:textColor="@color/accent"
             android:textSize="14sp"
             app:strokeColor="@color/stroke" />
