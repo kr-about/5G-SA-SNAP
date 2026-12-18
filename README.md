@@ -1,4 +1,4 @@
-# 5G SA SNAP — 5G SA 인증샷 (v0.5.0)
+# 5G SA SNAP — 5G SA 인증샷 (v0.5.1)
 
 5G SA 네트워크 환경을 한 장의 사진(또는 영상)으로 인증하는 안드로이드 앱입니다. (Kotlin · minSdk 26 · targetSdk 34)
 
@@ -26,18 +26,20 @@
   - 화면 녹화용 몰입형 전체 화면. 큰 애니메이션 Mbps 숫자(auto-size 36sp~84sp, `Mbps`는 숫자 아래 별도 줄이라 좁은 화면에서도 잘리지 않음 · 3초 슬라이딩 윈도, 250ms마다 갱신, 220ms 값 보간), `최고 N Mbps`, 현재 `5G SA/NSA` 뱃지, 군집도(`👥 군집도: 혼잡`), Latency·Jitter(3초마다 keep-alive 핑, 최근 3회 중앙값), 측정 시간(`00:12`), 현재 위치, 1초마다 갱신되는 타임스탬프, KT 해시태그 워터마크(`#KT5G네트워크슬라이싱 #KT5G #KTSA`).
   - **자동 화면 녹화 (v0.5.0)**: `▶ 측정 시작`을 누르면 `MediaProjectionManager.createScreenCaptureIntent()`로 화면 녹화 동의를 받은 뒤 Android 14 규격의 포그라운드 서비스 `ScreenRecordService`(`foregroundServiceType="mediaProjection"`, `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PROJECTION` 권한)가 자동으로 화면을 녹화합니다. 서비스는 `startForeground(..., FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)`을 먼저 호출한 뒤에만 `getMediaProjection()`을 호출하고, `MediaProjection.Callback` 등록 → `MediaRecorder`(`VideoSource.SURFACE`, 비디오 전용 H.264 MP4) + `VirtualDisplay` 순서로 녹화합니다. 화면에는 `● REC 00:00` 타이머가 표시되고 30초를 넘기면 `● REC 00:30 · 30초+ 달성`이 강조됩니다. `■ 측정 중지`(또는 화면 이탈 시 `onStop`)를 누르면 `MediaRecorder`·`VirtualDisplay`를 정리하고 API 29+ `IS_PENDING` 1 → 0, `MediaScannerConnection.scanFile()` 후 `"녹화 영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요!"` 토스트를 보여줍니다. 화면 녹화 동의를 취소하면 녹화 없이 속도 게이지만 진행합니다.
   - 커스텀 뷰 `SpeedGraphView` 가 250ms 샘플마다 오른쪽 끝에 점을 추가하고 최대 15초(60점)를 옆으로 스크롤하며 라인 + 그라데이션 영역 그래프를 그립니다. y축은 자동 스케일, 우측 상단에 최고 속도 표시.
-  - 맨 아래 `▶ 측정 시작` / `■ 측정 중지` 버튼. 중지는 언제든 가능하며 연속 측정이라 30초 이상 릴스·쇼츠 영상도 그대로 찍을 수 있습니다. 화면이 백그라운드로 가면 자동으로 멈춥니다.
+  - **자동 시작·결과 반영 (v0.5.1)**: 화면에 들어오는 순간 몰입형 전체 화면을 적용하고 측정을 자동으로 시작합니다(화면 녹화 동의 체크 → 동의하면 녹화+측정, 취소하면 녹화 없이 측정만). 화면을 닫으면(✕ 또는 뒤로 가기) 세션 중 기록한 피크 다운로드 Mbps·최신 지연·지터를 `setResult(RESULT_OK)`로 돌려주고, 메인 화면의 HUD 속도·지연·지터 칸과 미리보기 HUD가 자동으로 갱신됩니다.
+  - 맨 아래 `■ 측정 중지` / `▶ 다시 시작` 버튼. 중지는 언제든 가능하며 연속 측정이라 30초 이상 릴스·쇼츠 영상도 그대로 찍을 수 있습니다. 화면이 백그라운드로 가면 자동으로 멈춥니다.
 - **체험단 미션 · SNS 바로 공유**
   - 기본 해시태그 `#KT5G네트워크슬라이싱 #KT5G #KTSA`(편집·자동 저장)와 인스타그램 멘션 `@kt.corp`를 `SharedPreferences`에 보관합니다.
   - `인스타` / `블로그` / `유튜브` 버튼: 태그라인·군집도·장소·측정값·해시태그(인스타는 `@kt.corp` 포함)가 담긴 캡션을 클립보드에 복사한 뒤, 사진 모드에서는 HUD 이미지를 캐시에 저장해 `FileProvider` URI로, 동영상 모드에서는 방금 녹화한 MP4 `MediaStore` URI로 해당 앱(`com.instagram.android` / `com.nhn.android.blog` / `com.google.android.youtube`)에 `Intent.ACTION_SEND`(`image/jpeg` 또는 `video/mp4`)로 바로 공유합니다. 해당 앱이 없으면 `Intent.createChooser`로 폴백합니다.
   - `필수 태그 복사` 버튼과 접이식 **채널별 미션 조건** 카드(체험기간 12/22~2/28, 후기 제출 ~1/15, 인스타·블로그·유튜브·공통 조건).
 - **실제 GPS + 한국어 주소**: `LocationManager` + `Geocoder(Locale.KOREA)`로 현재 도로명/동 주소를 자동 입력합니다.
-- **HUD 스타일 4종**: `NRC 볼드`, `스트라바 글래스`, `SA 패스 카드`, `미니멀`. 1080×1350 `Bitmap`에 `Canvas`로 렌더링합니다. 뱃지 알약은 글자 길이에 맞춰 넓어지고 넘치면 자동 축소됩니다.
+- **HUD 스타일 4종 (v0.5.1: 미리보기 바로 위 배치)**: 카메라 미리보기 카드 바로 위에 `NRC 볼드`, `스트라바 글래스`, `SA 패스 카드`, `미니멀` 칩이 있어 칩을 누르면 스크롤 없이 아래 미리보기 HUD가 바로 바뀝니다. 1080×1350 `Bitmap`에 `Canvas`로 렌더링합니다. 뱃지 알약은 글자 길이에 맞춰 넓어지고 넘치면 자동 축소됩니다.
 - **저장 & 공유**: `MediaStore.Images.Media`로 갤러리(`Pictures/5G-SA-SNAP`)에 저장합니다. `FileProvider` + `Intent.ACTION_SEND` 공유 시트로 SNS에 바로 올립니다.
 - **사용법 안내**: 상단 `사용법` 버튼으로 언제든 열 수 있고, v0.5.0 첫 실행 시 "한눈에 보는 사용법" 다이얼로그를 한 번 보여줍니다.
 
 ## 변경 이력
 
+- **v0.5.1** — HUD 스타일 4칩을 카메라 미리보기 바로 위로 이동(칩을 누르면 아래 미리보기 HUD가 즉시 바뀜), 실시간 게이지 화면 진입 시 완전 몰입형 전체 화면 유지 + 측정 자동 시작(중지 후 `▶ 다시 시작`), 화면을 닫으면 피크 다운로드 Mbps·지연·지터를 메인 HUD 통계 칸에 자동 반영
 - **v0.5.0** — 2장 비교 합치기·비교 라벨 칩 제거, 군집도(여유·보통·혼잡·초혼잡) 칩과 HUD 4종 표시, 실시간 게이지 `Mbps` 잘림 수정 및 측정 시작 시 자동 화면 녹화(`ScreenRecordService`, MediaProjection, Movies/5G-SA-SNAP MP4 저장, REC 타이머·30초+ 달성), 유튜브용 카메라 동영상 모드(`VideoCapture` + `Recorder`, REC 배지, 갤러리 저장, 유튜브·인스타 `video/mp4` 공유)
 - **v0.4.0** — 국내 미러(KAIST·카카오) 우선 속도 측정 + 6스트림·256KB·10초·피크 3초 슬라이딩 윈도, keep-alive 핑(lower-quartile), 2장 비교 합치기(BEFORE/AFTER), 지정 장소 20곳 체크리스트(완료 X/20)와 오늘 찍은 인증샷 카운터(인스타 3/블로그 8), 실시간 게이지 모드(`LiveGaugeActivity` + `SpeedGraphView`)
 - **v0.3.0** — 5G SA/NSA 모드 라벨, 비교 라벨 2종, keep-alive 핑 + 4스트림 8초 다운로드, SNS 바로 공유

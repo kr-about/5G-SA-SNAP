@@ -241,6 +241,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    /** v0.5.1: 실시간 게이지 화면이 측정값을 돌려주면 HUD 입력칸에 자동 반영합니다. */
+    private val liveGaugeLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            val data = result.data ?: return@registerForActivityResult
+            applyLiveGaugeResult(data)
+        }
+
     private val timestampTicker = object : Runnable {
         override fun run() {
             if (photoBitmap == null) {
@@ -1411,7 +1419,39 @@ class MainActivity : AppCompatActivity() {
             putExtra(LiveGaugeActivity.EXTRA_HASHTAGS, editHashtags.text.toString().trim())
             putExtra(LiveGaugeActivity.EXTRA_CONGESTION, congestion.label)
         }
-        startActivity(intent)
+        liveGaugeLauncher.launch(intent)
+    }
+
+    /** v0.5.1: 실시간 게이지 화면에서 돌아온 측정값(피크 Mbps·지연·지터)을 HUD 입력칸에 자동 반영 */
+    private fun applyLiveGaugeResult(data: Intent) {
+        val parts = ArrayList<String>()
+        if (data.hasExtra(LiveGaugeActivity.EXTRA_RESULT_DOWNLOAD)) {
+            val dl = data.getDoubleExtra(LiveGaugeActivity.EXTRA_RESULT_DOWNLOAD, 0.0)
+            if (dl > 0.0) {
+                val text = String.format(Locale.US, "%.1f", dl)
+                editDownload.setText(text)
+                parts.add("${text} Mbps")
+            }
+        }
+        if (data.hasExtra(LiveGaugeActivity.EXTRA_RESULT_LATENCY)) {
+            val lat = data.getDoubleExtra(LiveGaugeActivity.EXTRA_RESULT_LATENCY, 0.0)
+            if (lat > 0.0) {
+                val text = String.format(Locale.US, "%.0f", lat)
+                editLatency.setText(text)
+                parts.add("${text} ms")
+            }
+        }
+        if (data.hasExtra(LiveGaugeActivity.EXTRA_RESULT_JITTER)) {
+            val jit = data.getDoubleExtra(LiveGaugeActivity.EXTRA_RESULT_JITTER, 0.0)
+            val text = String.format(Locale.US, "%.0f", jit)
+            editJitter.setText(text)
+            parts.add("지터 ${text} ms")
+        }
+        if (parts.isEmpty()) return
+        measureProgress.progress = 100
+        measureStatus.text = "게이지 측정 반영 · " + parts.joinToString(" / ")
+        updateHud()
+        toast("실시간 게이지 측정값을 HUD에 반영했습니다")
     }
 
     // ------------------------------------------------------------ today's photo counter

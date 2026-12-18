@@ -48,6 +48,10 @@ import kotlin.math.abs
  * v0.5.0: `▶ 측정 시작`을 누르면 MediaProjection 동의를 받은 뒤 [ScreenRecordService]가 화면을 자동 녹화하고
  * `● REC 00:00` 타이머를 표시합니다(30초 달성 시 `30초+ 달성` 강조). `■ 측정 중지` 또는 onStop 시 녹화를
  * 종료해 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장합니다.
+ *
+ * v0.5.1: 화면에 들어오는 순간 완전 몰입형 전체 화면을 다시 적용하고 측정을 자동 시작합니다
+ * (MediaProjection 동의 창 → 동의하면 녹화+측정, 취소하면 녹화 없이 측정만). 중지 후에는 `▶ 다시 시작`으로
+ * 언제든 재개할 수 있고, 화면을 닫으면 측정한 피크 Mbps·지연·지터를 [MainActivity]로 돌려줍니다.
  */
 class LiveGaugeActivity : AppCompatActivity() {
 
@@ -55,6 +59,11 @@ class LiveGaugeActivity : AppCompatActivity() {
         const val EXTRA_LOCATION = "extra_location"
         const val EXTRA_HASHTAGS = "extra_hashtags"
         const val EXTRA_CONGESTION = "extra_congestion"
+
+        /** v0.5.1: 종료 시 MainActivity로 돌려주는 측정 결과 키 */
+        const val EXTRA_RESULT_DOWNLOAD = "extra_result_download_mbps"
+        const val EXTRA_RESULT_LATENCY = "extra_result_latency_ms"
+        const val EXTRA_RESULT_JITTER = "extra_result_jitter_ms"
 
         private const val PING_INTERVAL_MS = 3_000L
         private const val STOP_COLOR = 0xFFFF5A3C.toInt()
@@ -93,6 +102,12 @@ class LiveGaugeActivity : AppCompatActivity() {
     private val recentRtts = ArrayList<Double>()
     private val recentJitters = ArrayList<Double>()
     private var prevRtt: Double? = null
+
+    // v0.5.1: 이 화면 세션에서 측정한 결과값 (종료 시 MainActivity로 반환)
+    private var resultPeakMbps = 0f
+    private var resultLatencyMs: Double? = null
+    private var resultJitterMs: Double? = null
+    private var autoStartTriggered = false
 
     // ------------------------------------------------------------ launchers
 
@@ -140,11 +155,27 @@ class LiveGaugeActivity : AppCompatActivity() {
         btnStartStop.setOnClickListener { toggleGauge() }
         findViewById<View>(R.id.btnGaugeClose).setOnClickListener { finish() }
         startClock()
+
+        // v0.5.1: 화면에 들어오자마자 측정을 자동 시작합니다(화면 녹화 동의 → 동의하면 녹화+측정,
+        // 취소하면 녹화 없이 측정만 진행). 화면 회전 등으로 재생성된 경우에는 다시 묻지 않습니다.
+        if (savedInstanceState == null) {
+            window.decorView.post { autoStartGauge() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersive()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyImmersive()
+    }
+
+    override fun finish() {
+        applyResultToCaller()
+        super.finish()
     }
 
     override fun onStop() {
@@ -191,9 +222,28 @@ class LiveGaugeActivity : AppCompatActivity() {
     }
 
     private fun applyImmersive() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    /** v0.5.1: 화면 진입 직후 한 번만 자동으로 측정(+화면 녹화 동의) 흐름을 시작합니다. */
+    private fun autoStartGauge() {
+        if (autoStartTriggered || running || isFinishing || isDestroyed) return
+        autoStartTriggered = true
+        startGaugeFlow()
+    }
+
+    /** v0.5.1: 측정한 값(피크 다운로드 Mbps · 최신 지연 · 지터)을 MainActivity로 돌려줍니다. */
+    private fun applyResultToCaller() {
+        if (resultPeakMbps <= 0f && resultLatencyMs == null && resultJitterMs == null) return
+        val data = Intent().apply {
+            if (resultPeakMbps > 0f) putExtra(EXTRA_RESULT_DOWNLOAD, resultPeakMbps.toDouble())
+            resultLatencyMs?.let { putExtra(EXTRA_RESULT_LATENCY, it) }
+            resultJitterMs?.let { putExtra(EXTRA_RESULT_JITTER, it) }
+        }
+        setResult(RESULT_OK, data)
     }
 
     private fun applySystemBarInsets() {
@@ -367,6 +417,7 @@ class LiveGaugeActivity : AppCompatActivity() {
                     if (!running) return@liveDownload
                     elapsedSec = sample.elapsedSec
                     if (sample.mbps > peakMbps) peakMbps = sample.mbps.toFloat()
+                    if (peakMbps > resultPeakMbps) resultPeakMbps = peakMbps
                     speedGraph.addSample(sample.mbps.toFloat())
                     animateValue(sample.mbps)
                     tvPeak.text = String.format(Locale.US, "최고 %.0f Mbps", peakMbps)
@@ -416,7 +467,7 @@ class LiveGaugeActivity : AppCompatActivity() {
             tvRec.visibility = View.GONE
             ScreenRecordService.stop(this)
         }
-        btnStartStop.text = "▶  측정 시작"
+        btnStartStop.text = "▶  다시 시작"
         btnStartStop.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
         btnStartStop.setTextColor(INK)
     }
@@ -447,9 +498,13 @@ class LiveGaugeActivity : AppCompatActivity() {
         }
         prevRtt = rttMs
         val sorted = recentRtts.sorted()
-        tvLatency.text = formatMs(sorted[sorted.size / 2])
+        val median = sorted[sorted.size / 2]
+        tvLatency.text = formatMs(median)
+        resultLatencyMs = median
         if (recentJitters.isNotEmpty()) {
-            tvJitter.text = formatMs(recentJitters.average())
+            val jitter = recentJitters.average()
+            tvJitter.text = formatMs(jitter)
+            resultJitterMs = jitter
         }
     }
 
