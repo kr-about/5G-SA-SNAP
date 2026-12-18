@@ -1,8 +1,11 @@
 package com.kr5gsa.snap
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -55,6 +58,49 @@ class MainActivity : AppCompatActivity() {
         private const val TAG = "5GSASnap"
         private const val PREFS_NAME = "sa_snap_prefs"
         private const val KEY_GUIDE_SEEN = "usage_guide_seen_v1"
+        private const val KEY_HASHTAGS = "mission_hashtags"
+        private const val KEY_MENTION = "mission_mention"
+        private const val DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
+        private const val DEFAULT_MENTION = "@kt.corp"
+
+        /** KT 5G SA 네트워크 슬라이싱 체험단 지정 장소 20곳 (전단지 기준) */
+        val MISSION_SPOTS = listOf(
+            "서울 명동 일대",
+            "서울 광화문광장",
+            "서울 잠실 롯데월드타워",
+            "용인 에버랜드",
+            "대전 엑스포과학공원 한빛탑",
+            "광주 국립아시아문화전당",
+            "대구 이월드",
+            "부산 영화의 전당",
+            "서울 고척 스카이돔",
+            "서울 올림픽공원 KSPO DOME",
+            "인천 인스파이어 아레나",
+            "서울 여의도 한강공원 눈썰매장",
+            "서울 뚝섬 한강공원 눈썰매장",
+            "서울광장 스케이트장",
+            "서울 보신각 일대",
+            "인천 정서진",
+            "대구 국채보상운동 기념공원",
+            "울산 간절곶",
+            "부산 광안리 해수욕장",
+            "부산 해운대 해수욕장"
+        )
+
+        /** 채널별 미션 조건 (KT 체험단 전단지 기준) */
+        const val MISSION_GUIDE =
+            "체험기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n" +
+                "• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n" +
+                "• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n" +
+                "• 유튜브 — 체험 장면 촬영 · 쇼츠 또는 가로형 영상 30초+\n" +
+                "• 공통 — 필수 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
+    }
+
+    /** SNS 바로 공유 대상: 인스타 / 블로그 / 유튜브 */
+    enum class ShareChannel(val label: String, val packageName: String, val mission: String) {
+        INSTAGRAM("인스타", "com.instagram.android", "사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그"),
+        BLOG("블로그", "com.nhn.android.blog", "직접 찍은 사진 8장 · 1,000자+ (공백 제외)"),
+        YOUTUBE("유튜브", "com.google.android.youtube", "체험 장면 촬영 · 쇼츠 또는 가로형 영상 30초+")
     }
 
     // Views
@@ -87,6 +133,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnShare: MaterialButton
     private lateinit var btnGuide: TextView
     private lateinit var slicingExplain: TextView
+    private lateinit var editHashtags: EditText
+    private lateinit var editMention: EditText
+    private lateinit var textSpotSummary: TextView
+    private lateinit var btnPickSpot: MaterialButton
+    private lateinit var btnShareInsta: MaterialButton
+    private lateinit var btnShareBlog: MaterialButton
+    private lateinit var btnShareYoutube: MaterialButton
+    private lateinit var btnCopyTags: MaterialButton
+    private lateinit var btnToggleMission: TextView
+    private lateinit var missionPanel: View
+    private lateinit var missionText: TextView
 
     // State
     private var cameraProvider: ProcessCameraProvider? = null
@@ -99,7 +156,8 @@ class MainActivity : AppCompatActivity() {
     private var saveJob: Job? = null
     private var pendingSaveAfterPermission = false
 
-    private var slicing: SlicingMode = SlicingMode.VIP_SLICE
+    private var compareLabel: CompareLabel = CompareLabel.SA_SLICING
+    private var missionExpanded = false
     private var hudStyle: HudStyle = HudStyle.NRC_BOLD
     private var network: NetworkMonitor.Snapshot =
         NetworkMonitor.Snapshot("5G SA", "네트워크 감지 중", "잠시만 기다려 주세요.", true, true, true)
@@ -146,12 +204,13 @@ class MainActivity : AppCompatActivity() {
         setupPreviewSize()
         setupChips()
         setupListeners()
+        loadMissionSettings()
 
         timestamp = nowStamp()
         textTimestamp.text = "촬영 시각  ·  $timestamp"
-        editTagline.setText(slicing.tagline)
-        slicingDesc.text = "${slicing.chip}  ·  ${slicing.korean}"
-        slicingExplain.text = slicing.explain
+        editTagline.setText(compareLabel.tag)
+        slicingDesc.text = "${compareLabel.chip}  ·  ${compareLabel.tag}"
+        slicingExplain.text = HudRenderer.COMPARE_EXPLANATION
 
         refreshNetwork()
         updateHud()
@@ -206,6 +265,17 @@ class MainActivity : AppCompatActivity() {
         btnShare = findViewById(R.id.btnShare)
         btnGuide = findViewById(R.id.btnGuide)
         slicingExplain = findViewById(R.id.slicingExplain)
+        editHashtags = findViewById(R.id.editHashtags)
+        editMention = findViewById(R.id.editMention)
+        textSpotSummary = findViewById(R.id.textSpotSummary)
+        btnPickSpot = findViewById(R.id.btnPickSpot)
+        btnShareInsta = findViewById(R.id.btnShareInsta)
+        btnShareBlog = findViewById(R.id.btnShareBlog)
+        btnShareYoutube = findViewById(R.id.btnShareYoutube)
+        btnCopyTags = findViewById(R.id.btnCopyTags)
+        btnToggleMission = findViewById(R.id.btnToggleMission)
+        missionPanel = findViewById(R.id.missionPanel)
+        missionText = findViewById(R.id.missionText)
     }
 
     /** Makes the preview card exactly 4:5 (same aspect as the exported 1080x1350 image). */
@@ -223,15 +293,13 @@ class MainActivity : AppCompatActivity() {
     private fun setupChips() {
         chipGroupSlicing.setOnCheckedStateChangeListener { _, checkedIds ->
             val id: Int = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            slicing = when (id) {
-                R.id.chipUrllc -> SlicingMode.URLLC
-                R.id.chipEmbb -> SlicingMode.EMBB
-                R.id.chipB2b -> SlicingMode.B2B_DEDICATED
-                else -> SlicingMode.VIP_SLICE
+            compareLabel = when (id) {
+                R.id.chipNsaCompare -> CompareLabel.NSA_COMPARE
+                else -> CompareLabel.SA_SLICING
             }
-            slicingDesc.text = "${slicing.chip}  ·  ${slicing.korean}"
-            slicingExplain.text = slicing.explain
-            editTagline.setText(slicing.tagline)
+            slicingDesc.text = "${compareLabel.chip}  ·  ${compareLabel.tag}"
+            slicingExplain.text = HudRenderer.COMPARE_EXPLANATION
+            editTagline.setText(compareLabel.tag)
             updateHud()
         }
 
@@ -261,11 +329,23 @@ class MainActivity : AppCompatActivity() {
         btnShare.setOnClickListener { shareCurrent() }
         btnGuide.setOnClickListener { showUsageGuide() }
 
+        btnPickSpot.setOnClickListener { showSpotPicker() }
+        btnShareInsta.setOnClickListener { shareToChannel(ShareChannel.INSTAGRAM) }
+        btnShareBlog.setOnClickListener { shareToChannel(ShareChannel.BLOG) }
+        btnShareYoutube.setOnClickListener { shareToChannel(ShareChannel.YOUTUBE) }
+        btnCopyTags.setOnClickListener { copyTags() }
+        btnToggleMission.setOnClickListener { toggleMission() }
+
         editTagline.doAfterTextChanged { updateHud() }
         editDownload.doAfterTextChanged { updateHud() }
         editLatency.doAfterTextChanged { updateHud() }
         editJitter.doAfterTextChanged { updateHud() }
-        editLocation.doAfterTextChanged { updateHud() }
+        editLocation.doAfterTextChanged {
+            updateSpotSummary()
+            updateHud()
+        }
+        editHashtags.doAfterTextChanged { saveMissionSettings() }
+        editMention.doAfterTextChanged { saveMissionSettings() }
     }
 
     // ------------------------------------------------------------ permissions + network
@@ -309,16 +389,128 @@ class MainActivity : AppCompatActivity() {
 
     private fun showUsageGuide() {
         val message = listOf(
-            "1)  측정하기를 눌러 현재 5G 속도·지연시간을 측정해요.",
-            "2)  촬영으로 인증샷을 찍거나, 갤러리에서 사진을 불러와요.",
-            "3)  원하는 HUD 스타일과 슬라이싱 모드를 선택해요.",
-            "4)  저장으로 갤러리에 저장하거나, 공유로 SNS에 업로드!"
+            "1)  측정하기를 눌러 현재 5G 속도·지연시간을 측정해요. (핑 10회 keep-alive + 4개 스트림 8초 다운로드)",
+            "2)  촬영·갤러리로 사진을 고르고, HUD 스타일과 '5G SA 슬라이싱 / 일반 5G (NSA) 비교' 라벨을 선택해요.",
+            "3)  지정 장소 20곳 중에서 고르거나 현재 위치를 불러와요.",
+            "4)  인스타·블로그·유튜브 버튼을 누르면 캡션이 복사되고 해당 앱으로 바로 공유돼요. 저장으로 갤러리에 저장할 수도 있어요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
             .setMessage(message)
             .setPositiveButton("확인", null)
             .show()
+    }
+
+    // ------------------------------------------------------------ mission settings / SNS share
+
+    private fun loadMissionSettings() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        editHashtags.setText(prefs.getString(KEY_HASHTAGS, DEFAULT_HASHTAGS) ?: DEFAULT_HASHTAGS)
+        editMention.setText(prefs.getString(KEY_MENTION, DEFAULT_MENTION) ?: DEFAULT_MENTION)
+        missionText.text = MISSION_GUIDE
+        updateSpotSummary()
+    }
+
+    private fun saveMissionSettings() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_HASHTAGS, editHashtags.text.toString())
+            .putString(KEY_MENTION, editMention.text.toString())
+            .apply()
+    }
+
+    private fun updateSpotSummary() {
+        val loc = editLocation.text.toString().trim()
+        textSpotSummary.text = if (loc.isEmpty()) "지정 장소  ·  미선택" else "지정 장소  ·  $loc"
+    }
+
+    private fun showSpotPicker() {
+        val current = editLocation.text.toString().trim()
+        val checked = MISSION_SPOTS.indexOf(current)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("지정 장소 선택 (KT 체험단 20곳)")
+            .setSingleChoiceItems(MISSION_SPOTS.toTypedArray(), checked) { dialog, which ->
+                editLocation.setText(MISSION_SPOTS[which])
+                updateSpotSummary()
+                dialog.dismiss()
+                toast("지정 장소: ${MISSION_SPOTS[which]}")
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun toggleMission() {
+        missionExpanded = !missionExpanded
+        missionPanel.visibility = if (missionExpanded) View.VISIBLE else View.GONE
+        btnToggleMission.text =
+            if (missionExpanded) "▴ 채널별 미션 조건 접기" else "▾ 채널별 미션 조건 보기"
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    private fun buildCaption(includeMention: Boolean): String {
+        val loc = editLocation.text.toString().trim().ifBlank { "위치 미확인" }
+        val dl = cleanValue(editDownload.text.toString())
+        val lat = cleanValue(editLatency.text.toString())
+        val jit = cleanValue(editJitter.text.toString())
+        val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
+        val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
+        return buildString {
+            appendLine("${compareLabel.chip} · ${compareLabel.tag}")
+            appendLine("📍 $loc")
+            appendLine("⚡ 다운로드 ${dl} Mbps · 지연 ${lat} ms · 지터 ${jit} ms")
+            if (includeMention && mention.isNotEmpty()) appendLine(mention)
+            append(tags)
+        }.trim()
+    }
+
+    private fun copyTags() {
+        val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
+        val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
+        val text = if (mention.isNotEmpty()) "$mention\n$tags" else tags
+        copyToClipboard("5G SA SNAP 필수 태그", text)
+        toast("필수 태그를 복사했어요")
+    }
+
+    private fun shareToChannel(channel: ShareChannel) {
+        val bitmap = buildOutputBitmap() ?: return
+        val caption = buildCaption(includeMention = channel == ShareChannel.INSTAGRAM)
+        copyToClipboard("5G SA SNAP 캡션", caption)
+        lifecycleScope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) { writeShareFile(bitmap) }
+                launchChannelShare(channel, uri, caption)
+                toast("캡션을 복사했어요 · ${channel.label} 앱으로 공유합니다")
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                toast("공유를 열 수 없습니다: ${t.message ?: "오류"}")
+            }
+        }
+    }
+
+    private fun launchChannelShare(channel: ShareChannel, uri: Uri, caption: String) {
+        val base = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, caption)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = ClipData.newUri(contentResolver, "5G SA SNAP", uri)
+        }
+        val targeted = Intent(base).setPackage(channel.packageName)
+        val hasTarget = runCatching { targeted.resolveActivity(packageManager) != null }.getOrDefault(false)
+        if (hasTarget) {
+            try {
+                startActivity(targeted)
+                return
+            } catch (e: ActivityNotFoundException) {
+                // fall through to the generic chooser
+            }
+        }
+        runCatching { startActivity(Intent.createChooser(base, "${channel.label}에 공유")) }
+            .onFailure { toast("공유할 수 있는 앱을 찾지 못했습니다") }
     }
 
     private fun hasCameraPermission(): Boolean =
@@ -601,9 +793,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun currentData(): HudData = HudData(
         badge = network.badge,
-        slicing = slicing,
+        label = compareLabel,
         style = hudStyle,
-        tagline = editTagline.text.toString().ifBlank { slicing.tagline },
+        tagline = editTagline.text.toString().ifBlank { compareLabel.tag },
         download = cleanValue(editDownload.text.toString()),
         latency = cleanValue(editLatency.text.toString()),
         jitter = cleanValue(editJitter.text.toString()),
@@ -730,18 +922,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun writeShareFile(bitmap: Bitmap): Uri {
+        val dir = File(cacheDir, "share").apply { mkdirs() }
+        val file = File(dir, "5G-SA-SNAP.jpg")
+        file.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out) }
+        return FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+    }
+
     private fun shareCurrent() {
         val bitmap = buildOutputBitmap() ?: return
         btnShare.isEnabled = false
         lifecycleScope.launch {
             try {
-                val uri = withContext(Dispatchers.IO) {
-                    val dir = File(cacheDir, "share").apply { mkdirs() }
-                    val file = File(dir, "5G-SA-SNAP.jpg")
-                    file.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out) }
-                    FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", file)
-                }
-                val text = "5G SA SNAP · ${slicing.chip} · ${cleanValue(editDownload.text.toString())} Mbps / ${cleanValue(editLatency.text.toString())} ms"
+                val uri = withContext(Dispatchers.IO) { writeShareFile(bitmap) }
+                val text = buildCaption(includeMention = false)
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/jpeg"
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -750,6 +944,8 @@ class MainActivity : AppCompatActivity() {
                     clipData = ClipData.newUri(contentResolver, "5G SA SNAP", uri)
                 }
                 startActivity(Intent.createChooser(intent, "공유하기"))
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 toast("공유를 열 수 없습니다: ${t.message ?: "오류"}")
             } finally {

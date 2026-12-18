@@ -22,6 +22,13 @@
         android:name="android.hardware.location.gps"
         android:required="false" />
 
+    <!-- Package visibility (Android 11+) so the direct SNS share buttons can detect these apps -->
+    <queries>
+        <package android:name="com.instagram.android" />
+        <package android:name="com.nhn.android.blog" />
+        <package android:name="com.google.android.youtube" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

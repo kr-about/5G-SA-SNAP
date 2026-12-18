@@ -14,7 +14,7 @@ import androidx.core.content.ContextCompat
 
 /**
  * Reads the active network with ConnectivityManager + TelephonyManager and classifies it as
- * 5G SA (NR data network) / 5G+ (NR Advanced) / 5G NSA (NR present on an LTE anchor) / LTE / Wi-Fi.
+ * 5G SA (단독모드: NR data network / NR Advanced) / 5G NSA (범용모드 · LTE 겸용: NR on an LTE anchor) / LTE / Wi-Fi.
  *
  * On Android 11+ (API 30+), TelephonyManager.dataNetworkType often still reports LTE while the
  * device is on 5G NSA. The reliable signal is TelephonyDisplayInfo.overrideNetworkType, which is
@@ -25,7 +25,7 @@ import androidx.core.content.ContextCompat
 object NetworkMonitor {
 
     data class Snapshot(
-        val badge: String,      // short text for the HUD badge: "5G SA" / "5G+" / "5G (NSA)" / "LTE" / "Wi-Fi"
+        val badge: String,      // HUD badge: "5G SA 단독모드" / "5G NSA 범용모드" / "LTE" / "Wi-Fi"
         val title: String,      // card headline
         val detail: String,     // card detail line
         val is5g: Boolean,
@@ -122,7 +122,7 @@ object NetworkMonitor {
 
         if (caps == null) {
             return Snapshot(
-                "5G SA", "네트워크 없음",
+                "오프라인", "네트워크 없음",
                 "활성 네트워크를 찾지 못했습니다. Wi-Fi 또는 모바일 데이터를 확인해 주세요.",
                 false, false, false
             )
@@ -130,8 +130,8 @@ object NetworkMonitor {
 
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
             return Snapshot(
-                "Wi-Fi", "Wi-Fi 연결",
-                "Wi-Fi에 연결되어 있습니다. 5G SA를 측정하려면 Wi-Fi를 끄고 모바일 데이터를 켜 주세요.",
+                "Wi-Fi", "Wi-Fi (5G 측정을 위해 Wi-Fi를 꺼주세요)",
+                "Wi-Fi에 연결되어 있습니다. 5G 속도를 측정하려면 Wi-Fi를 끄고 모바일 데이터를 켜 주세요.",
                 false, false, false
             )
         }
@@ -141,7 +141,7 @@ object NetworkMonitor {
         }
 
         if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-            return Snapshot("5G SA", "기타 네트워크", "모바일 네트워크가 아닙니다.", false, false, false)
+            return Snapshot("기타", "기타 네트워크", "모바일 네트워크가 아닙니다.", false, false, false)
         }
 
         // ---- Cellular network
@@ -151,8 +151,8 @@ object NetworkMonitor {
 
         if (!hasPhonePermission || tm == null) {
             return Snapshot(
-                "5G", "모바일 네트워크",
-                "$carrier · 전화 상태 권한을 허용하면 5G SA / 5G NSA / LTE를 자동 판별합니다.",
+                "모바일", "모바일 네트워크",
+                "$carrier · 전화 상태 권한을 허용하면 5G SA(단독모드) / 5G NSA(범용모드) / LTE를 자동 판별합니다.",
                 false, false, true
             )
         }
@@ -172,31 +172,32 @@ object NetworkMonitor {
             dataType == TelephonyManager.NETWORK_TYPE_NR
 
         return when {
-            // 5G SA high-speed (NR carrier aggregation / 5G+)
+            // 5G SA (단독모드): NR Advanced = SA carrier aggregation (5G+)
             overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED -> Snapshot(
-                "5G+", "5G+ (SA/고속)",
-                "$carrier · NR Advanced · 5G SA 고속 모드(주파수 묶음) 감지",
+                "5G SA 단독모드", "5G SA (단독모드)",
+                "$carrier · NR Advanced · 5G SA 고속 모드(주파수 묶음) 감지 · LTE 앵커 없이 NR 단독 접속",
                 true, true, true
             )
-            // 5G NSA: NR on an LTE anchor
+            // 5G NSA (범용모드 · LTE 겸용): NR on an LTE anchor
             overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA ||
                 overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE -> {
                 val mmwave = overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE
                 Snapshot(
-                    "5G (NSA)", "5G (NSA) 연결",
-                    "$carrier · LTE 앵커 + 5G NR(NSA)" + (if (mmwave) " · mmWave" else ""),
+                    "5G NSA 범용모드", "5G NSA (범용모드 · LTE 겸용)",
+                    "$carrier · LTE 앵커 + 5G NR(NSA)" + (if (mmwave) " · mmWave" else "") +
+                        " · LTE를 함께 쓰는 비독립(NSA) 모드",
                     true, false, true
                 )
             }
-            // 5G SA: NR is the data radio (dataNetworkType == NR)
+            // 5G SA (단독모드): NR is the data radio (dataNetworkType == NR)
             radioIsNr -> Snapshot(
-                "5G SA", "5G SA (NR) 접속",
-                "$carrier · 5G NR 데이터망 · Standalone(SA) 모드",
+                "5G SA 단독모드", "5G SA (단독모드)",
+                "$carrier · 5G NR 데이터망 · Standalone(SA) 모드 · LTE 앵커 없음",
                 true, true, true
             )
             // Secondary fallback: ServiceState nrState=CONNECTED
             nrConnected -> Snapshot(
-                "5G (NSA)", "5G NSA (NR + LTE)",
+                "5G NSA 범용모드", "5G NSA (범용모드 · LTE 겸용)",
                 "$carrier · ${typeName(dataType)} 앵커 + NR 연결 감지 · NSA(비독립형) 추정",
                 true, false, true
             )
@@ -204,10 +205,11 @@ object NetworkMonitor {
                 val caNote = if (overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA) {
                     " · LTE CA(반송파 집성)"
                 } else ""
+                val name = typeName(dataType)
                 Snapshot(
-                    typeName(dataType),
-                    "${typeName(dataType)} 연결",
-                    "$carrier · ${typeName(dataType)}$caNote · 5G NR 미감지",
+                    name,
+                    if (name == "LTE") "LTE" else "$name 연결",
+                    "$carrier · $name$caNote · 5G NR 미감지",
                     false, false, true
                 )
             }

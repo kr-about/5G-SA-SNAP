@@ -20,35 +20,30 @@ enum class HudStyle(val label: String) {
     MINIMAL("미니멀")
 }
 
-enum class SlicingMode(
+/**
+ * 인증샷 비교 라벨. KT 체험단 안내에 맞춰 '5G SA 슬라이싱'과 '일반 5G (NSA) 비교' 두 가지 표기만
+ * 제공합니다. 앱이 실제 망 슬라이싱을 제어하지는 않으며, 라벨은 인증샷 표기용입니다.
+ */
+enum class CompareLabel(
     val chip: String,
-    val korean: String,
-    val tagline: String,
+    val tag: String,
     val explain: String
 ) {
-    VIP_SLICE(
-        "VIP SLICE", "혼잡지역 우선망", "붐비는 곳에서도, 내 트래픽이 먼저 간다",
-        "혼잡지역 우선망 — 사람이 몰리는 경기장·역에서도 우선 대역폭을 할당받아 끊김이 적어요."
+    SA_SLICING(
+        "5G SA 슬라이싱", "KT 5G SA 네트워크 슬라이싱 체험단",
+        "KT 5G SA 네트워크 슬라이싱 체험단 — 12/22~2/28 지정 장소에서 KT 기지국이 실제 망 슬라이싱을 적용합니다."
     ),
-    URLLC(
-        "URLLC", "초저지연", "1ms의 지연도 용납하지 않는 초저지연",
-        "초저지연 — 원격제어·클라우드 게임처럼 반응 속도가 중요한 실시간 통신에 특화됐어요."
-    ),
-    EMBB(
-        "eMBB", "초고속", "터지는 속도, 5G SA의 진짜 체감",
-        "초고속 — 고화질 영상 스트리밍과 대용량 전송에 최적화된 초광대역 망이에요."
-    ),
-    B2B_DEDICATED(
-        "B2B DEDICATED", "전용망", "우리만을 위한 전용망, 끊김 없는 연결",
-        "전용망 — 일반 트래픽과 분리된 기업·현장 전용 독립 슬라이스예요."
+    NSA_COMPARE(
+        "일반 5G (NSA) 비교", "KT 5G 일반망(NSA) 비교 측정",
+        "KT 5G 일반망(NSA) 비교 측정 — 슬라이싱 적용 전 일반 5G(NSA) 모드에서 측정한 비교용 인증샷 라벨입니다."
     )
 }
 
 data class HudData(
-    val badge: String = "5G SA",
-    val slicing: SlicingMode = SlicingMode.VIP_SLICE,
+    val badge: String = "5G SA 단독모드",
+    val label: CompareLabel = CompareLabel.SA_SLICING,
     val style: HudStyle = HudStyle.NRC_BOLD,
-    val tagline: String = SlicingMode.VIP_SLICE.tagline,
+    val tagline: String = CompareLabel.SA_SLICING.tag,
     val download: String = "0",
     val latency: String = "0",
     val jitter: String = "0",
@@ -58,6 +53,10 @@ data class HudData(
 )
 
 object HudRenderer {
+
+    /** 체험단 비교 라벨 아래에 항상 표시하는 안내 문구 */
+    const val COMPARE_EXPLANATION =
+        "실제 망 슬라이싱은 12/22~2/28 지정 장소에서 KT 기지국이 적용하며, 여기서는 인증샷 표기 라벨만 선택합니다."
 
     const val W = 1080
     const val H = 1350
@@ -153,6 +152,15 @@ object HudRenderer {
         canvas.drawText(s, cx - p.measureText(s) / 2f, baseline, p)
     }
 
+    /** Draws text centered on (cx, cy), shrinking the text size when it is wider than maxWidth. */
+    private fun centeredFit(canvas: Canvas, s: String, cx: Float, cy: Float, p: Paint, maxWidth: Float) {
+        if (s.isEmpty()) return
+        val paint = Paint(p)
+        val w = paint.measureText(s)
+        if (w > maxWidth && w > 0f) paint.textSize = paint.textSize * (maxWidth / w)
+        centered(canvas, s, cx, cy, paint)
+    }
+
     private fun topGradient(canvas: Canvas, bottom: Float, startColor: Int) {
         val p = Paint().apply {
             shader = LinearGradient(0f, 0f, 0f, bottom, startColor, 0x00000000, Shader.TileMode.CLAMP)
@@ -185,22 +193,19 @@ object HudRenderer {
         topGradient(c, 440f, 0xB3000000.toInt())
         bottomGradient(c, 640f, 0xF5000000.toInt())
 
-        // 5G SA badge pill
-        c.drawRoundRect(RectF(56f, 56f, 316f, 136f), 40f, 40f, fill(VOLT))
-        centered(c, d.badge.ifBlank { "5G SA" }, 186f, 96f, text(46f, Color.BLACK, 1))
+        // 5G SA badge pill (width follows the badge text so long Korean labels still fit)
+        val badgeText = d.badge.ifBlank { "5G SA 단독모드" }
+        val badgePaint = text(46f, Color.BLACK, 1)
+        val pillW = (badgePaint.measureText(badgeText) + 72f).coerceIn(260f, 560f)
+        c.drawRoundRect(RectF(56f, 56f, 56f + pillW, 136f), 40f, 40f, fill(VOLT))
+        centeredFit(c, badgeText, 56f + pillW / 2f, 96f, badgePaint, pillW - 36f)
         fitText(c, "5G SA 인증샷", 1024f, 108f, text(32f, 0xD9FFFFFF.toInt()), 420f, alignRight = true)
 
         // tagline
         fitText(c, d.tagline, 60f, 846f, text(46f, 0xF2FFFFFF.toInt()), 960f)
 
-        // slicing
-        val chipPaint = text(58f, VOLT, 1)
-        c.drawText(d.slicing.chip, 60f, 922f, chipPaint)
-        val chipW = chipPaint.measureText(d.slicing.chip)
-        fitText(
-            c, "·  ${d.slicing.korean}", 60f + chipW + 24f, 922f,
-            text(46f, Color.WHITE), 960f - chipW - 24f
-        )
+        // comparison label (5G SA 슬라이싱 / 일반 5G (NSA) 비교)
+        fitText(c, d.label.chip, 60f, 922f, text(58f, VOLT, 1), 960f)
 
         // giant download number
         val numPaint = text(214f, VOLT, 3)
@@ -239,12 +244,15 @@ object HudRenderer {
         topGradient(c, 300f, 0x73000000)
         bottomGradient(c, 560f, 0xB3000000.toInt())
 
-        // glass badge top-left
-        val badgeRect = RectF(56f, 56f, 330f, 136f)
+        // glass badge top-left (width follows the badge text)
+        val badgeText = d.badge.ifBlank { "5G SA 단독모드" }
+        val badgePaint = text(42f, Color.WHITE, 1)
+        val badgeW = (badgePaint.measureText(badgeText) + 124f).coerceIn(274f, 560f)
+        val badgeRect = RectF(56f, 56f, 56f + badgeW, 136f)
         c.drawRoundRect(badgeRect, 40f, 40f, fill(0x9913171D.toInt()))
         c.drawRoundRect(badgeRect, 40f, 40f, stroke(0x4DFFFFFF, 2f))
         c.drawCircle(98f, 96f, 11f, fill(ORANGE))
-        centered(c, d.badge.ifBlank { "5G SA" }, 206f, 96f, text(42f, Color.WHITE, 1))
+        fitText(c, badgeText, 122f, 110f, badgePaint, badgeW - 92f)
         fitText(c, "5G SA 인증샷", 1024f, 104f, text(30f, 0xD9FFFFFF.toInt()), 400f, alignRight = true)
 
         // main glass card
@@ -255,17 +263,24 @@ object HudRenderer {
         val left = 96f
         val right = 984f
 
-        // row 1: badge · slicing chip ... korean label
+        // row 1: badge · comparison label (scaled together to fit the card width)
+        val badge = d.badge.ifBlank { "5G SA 단독모드" }
+        val labelText = d.label.chip
+        val head = text(42f, ORANGE, 1)
+        val dotP = text(42f, 0xB3FFFFFF.toInt())
+        val chipP = text(40f, Color.WHITE, 1)
+        val gap = 30f
+        val rowW = head.measureText(badge) + gap + dotP.measureText("·") + gap + chipP.measureText(labelText)
+        val scale = if (rowW > right - left) (right - left) / rowW else 1f
+        head.textSize *= scale
+        dotP.textSize *= scale
+        chipP.textSize *= scale
         var x = left
-        val head = text(44f, ORANGE, 1)
-        val badge = d.badge.ifBlank { "5G SA" }
         c.drawText(badge, x, 872f, head)
-        x += head.measureText(badge) + 16f
-        val dotP = text(44f, 0xB3FFFFFF.toInt())
+        x += head.measureText(badge) + gap * scale
         c.drawText("·", x, 872f, dotP)
-        x += dotP.measureText("·") + 16f
-        c.drawText(d.slicing.chip, x, 872f, text(42f, Color.WHITE, 1))
-        fitText(c, d.slicing.korean, right, 872f, text(34f, 0xCCFFFFFF.toInt()), 300f, alignRight = true)
+        x += dotP.measureText("·") + gap * scale
+        c.drawText(labelText, x, 872f, chipP)
 
         fitText(c, d.tagline, left, 936f, text(42f, 0xE6FFFFFF.toInt()), 888f)
 
@@ -323,9 +338,12 @@ object HudRenderer {
     private fun drawPass(c: Canvas, d: HudData) {
         topGradient(c, 320f, 0x59000000)
 
-        val badgeRect = RectF(56f, 56f, 336f, 134f)
+        val badgeText = d.badge.ifBlank { "5G SA 단독모드" }
+        val badgePaint = text(42f, IVORY, 1)
+        val badgeW = (badgePaint.measureText(badgeText) + 76f).coerceIn(280f, 560f)
+        val badgeRect = RectF(56f, 56f, 56f + badgeW, 134f)
         c.drawRoundRect(badgeRect, 39f, 39f, fill(0xD9101418.toInt()))
-        centered(c, d.badge.ifBlank { "5G SA" }, 196f, 95f, text(42f, IVORY, 1))
+        centeredFit(c, badgeText, 56f + badgeW / 2f, 95f, badgePaint, badgeW - 36f)
         fitText(c, "5G SA 인증샷", 1024f, 104f, text(30f, 0xE6FFFFFF.toInt()), 400f, alignRight = true)
 
         // ivory ticket with notch cut-outs
@@ -350,11 +368,8 @@ object HudRenderer {
         fitText(c, d.timestamp, 1016f, 836f, text(30f, 0x99101418.toInt()), 340f, alignRight = true)
         c.drawRect(64f, 862f, 1016f, 869f, fill(SA_BLUE))
 
-        // slicing + tagline
-        val chipP = text(52f, SA_BLUE, 1)
-        c.drawText(d.slicing.chip, 64f, 940f, chipP)
-        val cw = chipP.measureText(d.slicing.chip)
-        fitText(c, "·  ${d.slicing.korean}", 64f + cw + 20f, 940f, text(42f, INK), 960f - cw - 20f)
+        // comparison label + tagline
+        fitText(c, d.label.chip, 64f, 940f, text(52f, SA_BLUE, 1), 952f)
         fitText(c, d.tagline, 64f, 1002f, text(36f, 0xCC101418.toInt()), 952f)
 
         // metrics below the cut
@@ -396,12 +411,12 @@ object HudRenderer {
         bottomGradient(c, 740f, 0xE0000000.toInt())
 
         c.drawRect(56f, 58f, 64f, 114f, fill(Color.WHITE))
-        c.drawText(d.badge.ifBlank { "5G SA" }, 86f, 104f, text(40f, Color.WHITE, 2, 0.22f))
+        fitText(c, d.badge.ifBlank { "5G SA 단독모드" }, 86f, 104f, text(40f, Color.WHITE, 1, 0.12f), 620f)
         fitText(c, "5G SA 인증샷", 1024f, 100f, text(26f, 0xB3FFFFFF.toInt(), 2, 0.12f), 320f, alignRight = true)
 
         fitText(c, d.tagline, 64f, 966f, text(38f, 0xF2FFFFFF.toInt(), 2), 940f)
         fitText(
-            c, "${d.badge.ifBlank { "5G SA" }}  ·  ${d.slicing.chip}", 64f, 1024f,
+            c, "${d.badge.ifBlank { "5G SA 단독모드" }}  ·  ${d.label.chip}", 64f, 1024f,
             text(30f, 0xCCFFFFFF.toInt(), 0, 0.18f), 940f
         )
 
