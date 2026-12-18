@@ -31,7 +31,7 @@
   - **자동 시작·결과 반영 (v0.5.1)**: 화면에 들어오는 순간 몰입형 전체 화면을 적용하고 측정을 자동으로 시작합니다(화면 녹화 동의 체크 → 동의하면 녹화+측정, 취소하면 녹화 없이 측정만). 화면을 닫으면(✕ 또는 뒤로 가기) 세션 중 기록한 피크 다운로드 Mbps·최신 지연·지터를 `setResult(RESULT_OK)`로 돌려주고, 메인 화면의 HUD 속도·지연·지터 칸과 미리보기 HUD가 자동으로 갱신됩니다.
   - 맨 아래 `■ 측정 중지` / `▶ 다시 시작` 버튼. 중지는 언제든 가능하며 연속 측정이라 30초 이상 릴스·쇼츠 영상도 그대로 찍을 수 있습니다. 화면이 백그라운드로 가면 자동으로 멈춥니다.
 - **현장 스팟 · SNS 바로 공유**
-  - 기본 해시태그 `#KT5G네트워크슬라이싱 #KT5G #KTSA`(편집·자동 저장)와 인스타그램 멘션 `@kt.corp`를 `SharedPreferences`에 보관합니다.
+  - 기본 해시태그 `#광고 #KT5G네트워크슬라이싱 #KT5G #KTSA`(편집·자동 저장, 예전 기본값으로 저장된 값은 `#광고`를 자동으로 붙여 마이그레이션)와 인스타그램 멘션 `@kt.corp`를 `SharedPreferences`에 보관합니다. 블로그로 공유할 때만 캡션 끝에 `KT로부터 5G 네트워크 슬라이싱 서비스 체험 기회를 제공받아 작성한 후기입니다.` 문구가 함께 복사됩니다(인스타·유튜브에는 넣지 않음).
   - `인스타` / `블로그` / `유튜브` 버튼: 장소·군집도·측정값과 해시태그(인스타는 `@kt.corp` 포함)가 담긴 캡션을 클립보드에 복사한 뒤, 사진 모드에서는 HUD 이미지를 캐시에 저장해 `FileProvider` URI로, 동영상 모드에서는 방금 녹화한 MP4 `MediaStore` URI로 해당 앱(`com.instagram.android` / `com.nhn.android.blog` / `com.google.android.youtube`)에 `Intent.ACTION_SEND`(`image/jpeg` 또는 `video/mp4`)로 바로 공유합니다. 해당 앱이 없으면 `Intent.createChooser`로 폴백합니다.
   - `해시태그 복사` 버튼과 접이식 **채널별 업로드 팁** 카드(업로드 기간 12/22~2/28, 후기 제출 ~1/15, 인스타·블로그·유튜브·공통 조건).
 - **실제 GPS + 한국어 주소**: `LocationManager` + `Geocoder(Locale.KOREA)`로 현재 도로명/동 주소를 자동 입력합니다.
@@ -41,7 +41,7 @@
 
 ## 변경 이력
 
-- **v0.7.1** — 다크 스튜디오 스플래시 / 인트로 화면(`SplashActivity` + `activity_splash.xml`) 추가: `5G SA` 신호 엠블럼·펄스 링·글로우, `5G SA SNAP` 타이틀, `LIVE TELEMETRY CAMERA` 서브타이틀, 하단 로딩 바(`SIGNAL LOCKING...` → `READY`), 약 1.3초 후 메인 화면 페이드 전환. 런처 진입점을 `SplashActivity`로 이동(`MainActivity`는 `exported=false`)하고 `Theme.SaSnap.Splash`(#05070B) 적용
+- **v0.7.1** — 다크 스튜디오 스플래시 / 인트로 화면(`SplashActivity` + `activity_splash.xml`) 추가: `5G SA` 신호 엠블럼·펄스 링·글로우, `5G SA SNAP` 타이틀, `LIVE TELEMETRY CAMERA` 서브타이틀, 하단 로딩 바(`SIGNAL LOCKING...` → `READY`), 약 1.3초 후 메인 화면 페이드 전환. 런처 진입점을 `SplashActivity`로 이동(`MainActivity`는 `exported=false`)하고 `Theme.SaSnap.Splash`(#05070B) 적용. 기본 해시태그 `#광고` 추가(기존 기본값 자동 마이그레이션) 및 블로그 공유 캡션에 체험 후기 문구 자동 첨부
 - **v0.7.0** — 프로급 5G 텔레메트리 카메라 감성 개편: HUD 4종 스타일 오른쪽 위 `5G SA 인증샷` 워터마크 제거, 라이브 속도캠의 KT 해시태그 워터마크·하단 안내 문구 제거(해시태그는 공유 시 클립보드로 계속 자동 복사), 메인 화면 문구를 `현장 스팟 · SNS 공유` / `오늘의 기록` / `주요 스팟 선택` / `라이브 속도캠` / `채널별 업로드 팁`으로 정리, 앱 이름 `5G SA SNAP`, 라이브 속도캠 헤더 `SPEED TELEMETRY` · `PEAK` · `ELAPSED` 표기
 - **v0.6.0** — 실시간 게이지에 전체 화면 라이브 카메라 배경(CameraX `PreviewView`, 후면 카메라, 권한 거절 시 어두운 배경 폴백)과 위·아래 투명 그라데이션 스크림 추가, Mbps 텍스트 그림자·반투명 글래스 통계 알약, 하단 80dp 이퀄라이저형 라이브 파형 그래프로 개편
 - **v0.5.2** — HUD 기본 태그라인을 `KT 5G SA`로 정리하고, 공유 본문에서 `네트워크 슬라이싱 체험단` 문구를 빼 장소·군집도·측정값·필수 해시태그(`@kt.corp`)만 남김

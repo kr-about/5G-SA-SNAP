@@ -431,7 +431,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:hint="#KT5G네트워크슬라이싱 #KT5G #KTSA"
+                android:hint="#광고 #KT5G네트워크슬라이싱 #KT5G #KTSA"
                 android:inputType="text" />
 
             <TextView
@@ -666,7 +666,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:lineSpacingExtra="4dp"
-                android:text="업로드 기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n• 공통 — 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
+                android:text="업로드 기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n• 공통 — 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
         </LinearLayout>

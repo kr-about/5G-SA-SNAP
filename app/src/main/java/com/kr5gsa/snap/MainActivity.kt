@@ -74,7 +74,9 @@ class MainActivity : AppCompatActivity() {
         // 저장 키 이름은 v0.6.0까지 쓰던 값을 그대로 유지합니다(사용자가 저장해 둔 해시태그·멘션이 끊기지 않도록).
         const val KEY_HASHTAGS = "mission_hashtags"
         private const val KEY_MENTION = "mission_mention"
-        const val DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
+        const val DEFAULT_HASHTAGS = "#광고 #KT5G네트워크슬라이싱 #KT5G #KTSA"
+        private const val LEGACY_DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
+        const val BLOG_DISCLOSURE = "KT로부터 5G 네트워크 슬라이싱 서비스 체험 기회를 제공받아 작성한 후기입니다."
         private const val DEFAULT_MENTION = "@kt.corp"
         private const val KEY_VISITED_SPOTS = "visited_spots_v1"
         private const val KEY_PHOTO_DATE = "photo_count_date"
@@ -117,7 +119,7 @@ class MainActivity : AppCompatActivity() {
                 "• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n" +
                 "• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n" +
                 "• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n" +
-                "• 공통 — 해시태그 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
+                "• 공통 — 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
     }
 
     /** SNS 바로 공유 대상: 인스타 / 블로그 / 유튜브 */
@@ -524,7 +526,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadShareSettings() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        editHashtags.setText(prefs.getString(KEY_HASHTAGS, DEFAULT_HASHTAGS) ?: DEFAULT_HASHTAGS)
+        // v0.7.1: 예전 기본값 그대로 저장된 해시태그에는 #광고를 자동으로 붙여 마이그레이션합니다.
+        var savedTags = prefs.getString(KEY_HASHTAGS, null)
+        if (savedTags != null && savedTags.trim() == LEGACY_DEFAULT_HASHTAGS) {
+            savedTags = DEFAULT_HASHTAGS
+            prefs.edit().putString(KEY_HASHTAGS, DEFAULT_HASHTAGS).apply()
+        }
+        editHashtags.setText(savedTags ?: DEFAULT_HASHTAGS)
         editMention.setText(prefs.getString(KEY_MENTION, DEFAULT_MENTION) ?: DEFAULT_MENTION)
         tipsText.text = UPLOAD_TIPS
         updateSpotSummary()
@@ -631,13 +639,14 @@ class MainActivity : AppCompatActivity() {
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
-    private fun buildCaption(includeMention: Boolean): String {
+    private fun buildCaption(channel: ShareChannel? = null): String {
         val loc = editLocation.text.toString().trim().ifBlank { "위치 미확인" }
         val dl = cleanValue(editDownload.text.toString())
         val lat = cleanValue(editLatency.text.toString())
         val jit = cleanValue(editJitter.text.toString())
         val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
         val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
+        val includeMention = channel == ShareChannel.INSTAGRAM
         return buildString {
             appendLine("📍 $loc")
             appendLine("👥 ${congestion.label}")
@@ -645,6 +654,11 @@ class MainActivity : AppCompatActivity() {
             appendLine()
             if (includeMention && mention.isNotEmpty()) appendLine(mention)
             append(tags)
+            if (channel == ShareChannel.BLOG) {
+                appendLine()
+                appendLine()
+                append(BLOG_DISCLOSURE)
+            }
         }.trim()
     }
 
@@ -663,14 +677,14 @@ class MainActivity : AppCompatActivity() {
                 toast("먼저 🎬 녹화 시작으로 동영상을 녹화해 주세요")
                 return
             }
-            val caption = buildCaption(includeMention = channel == ShareChannel.INSTAGRAM)
+            val caption = buildCaption(channel)
             copyToClipboard("5G SA SNAP 캡션", caption)
             launchChannelShare(channel, videoUri, caption, "video/mp4")
             toast("캡션을 복사했어요 · ${channel.label} 앱으로 동영상을 공유합니다")
             return
         }
         val bitmap = buildOutputBitmap() ?: return
-        val caption = buildCaption(includeMention = channel == ShareChannel.INSTAGRAM)
+        val caption = buildCaption(channel)
         copyToClipboard("5G SA SNAP 캡션", caption)
         lifecycleScope.launch {
             try {
@@ -1375,7 +1389,7 @@ class MainActivity : AppCompatActivity() {
                 toast("먼저 🎬 녹화 시작으로 동영상을 녹화해 주세요")
                 return
             }
-            val text = buildCaption(includeMention = false)
+            val text = buildCaption()
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "video/mp4"
                 putExtra(Intent.EXTRA_STREAM, videoUri)
@@ -1392,7 +1406,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) { writeShareFile(bitmap) }
-                val text = buildCaption(includeMention = false)
+                val text = buildCaption()
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/jpeg"
                     putExtra(Intent.EXTRA_STREAM, uri)
