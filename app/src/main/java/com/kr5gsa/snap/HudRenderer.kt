@@ -220,7 +220,7 @@ object HudRenderer {
 
     private fun drawStrava(c: Canvas, d: HudData) {
         topGradient(c, 300f, 0x73000000)
-        bottomGradient(c, 560f, 0xB3000000)
+        bottomGradient(c, 560f, 0xB3000000.toInt())
 
         // glass badge top-left
         val badgeRect = RectF(56f, 56f, 330f, 136f)
