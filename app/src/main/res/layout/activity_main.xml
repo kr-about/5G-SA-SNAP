@@ -167,6 +167,17 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCollage"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="🖼️ 2장 비교 합치기 (일반 5G → 5G SA)"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            app:strokeColor="@color/stroke" />
+
         <!-- Network detection -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -356,10 +367,116 @@
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="8dp"
-                android:text="📍 지정 장소 선택 (20곳)"
+                android:text="📍 지정 장소 선택 (20곳) · 완료 0/20"
                 android:textColor="@color/accent"
                 android:textSize="14sp"
                 app:strokeColor="@color/stroke" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="14dp"
+                android:background="@color/stroke" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/textPhotoCount"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="오늘 찍은 인증샷  ·  0장"
+                    android:textColor="@color/accent"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnResetPhotoCount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingLeft="10dp"
+                    android:paddingTop="6dp"
+                    android:paddingRight="2dp"
+                    android:paddingBottom="6dp"
+                    android:text="오늘 기록 초기화"
+                    android:textColor="@color/muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/textProgressInsta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="인스타 3장  0/3"
+                        android:textColor="@color/muted"
+                        android:textSize="12sp" />
+
+                    <ProgressBar
+                        android:id="@+id/progressInsta"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="6dp"
+                        android:layout_marginTop="4dp"
+                        android:indeterminate="false"
+                        android:max="3"
+                        android:progress="0"
+                        android:progressBackgroundTint="#1E2635"
+                        android:progressTint="@color/accent" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/textProgressBlog"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="블로그 8장  0/8"
+                        android:textColor="@color/muted"
+                        android:textSize="12sp" />
+
+                    <ProgressBar
+                        android:id="@+id/progressBlog"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="6dp"
+                        android:layout_marginTop="4dp"
+                        android:indeterminate="false"
+                        android:max="8"
+                        android:progress="0"
+                        android:progressBackgroundTint="#1E2635"
+                        android:progressTint="@color/accent" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="갤러리에 저장할 때마다 오늘 찍은 인증샷이 자동으로 +1 돼요."
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -566,6 +683,17 @@
             app:backgroundTint="#182030"
             app:strokeColor="#2B3342"
             app:strokeWidth="1dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLiveGauge"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:layout_marginTop="8dp"
+            android:text="🎥 실시간 게이지 (릴스·쇼츠용)"
+            android:textColor="@color/accent"
+            android:textSize="14sp"
+            app:strokeColor="@color/stroke" />
 
         <ProgressBar
             android:id="@+id/measureProgress"

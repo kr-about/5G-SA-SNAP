@@ -21,10 +21,12 @@ import android.util.Log
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -56,12 +58,17 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "5GSASnap"
-        private const val PREFS_NAME = "sa_snap_prefs"
-        private const val KEY_GUIDE_SEEN = "usage_guide_seen_v1"
-        private const val KEY_HASHTAGS = "mission_hashtags"
+        const val PREFS_NAME = "sa_snap_prefs"
+        private const val KEY_GUIDE_SEEN = "usage_guide_seen_v2"
+        const val KEY_HASHTAGS = "mission_hashtags"
         private const val KEY_MENTION = "mission_mention"
-        private const val DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
+        const val DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
         private const val DEFAULT_MENTION = "@kt.corp"
+        private const val KEY_VISITED_SPOTS = "visited_spots_v1"
+        private const val KEY_PHOTO_DATE = "photo_count_date"
+        private const val KEY_PHOTO_COUNT = "photo_count"
+        private const val INSTA_PHOTO_GOAL = 3
+        private const val BLOG_PHOTO_GOAL = 8
 
         /** KT 5G SA 네트워크 슬라이싱 체험단 지정 장소 20곳 (전단지 기준) */
         val MISSION_SPOTS = listOf(
@@ -144,6 +151,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleMission: TextView
     private lateinit var missionPanel: View
     private lateinit var missionText: TextView
+    private lateinit var btnCollage: MaterialButton
+    private lateinit var btnLiveGauge: MaterialButton
+    private lateinit var textPhotoCount: TextView
+    private lateinit var btnResetPhotoCount: TextView
+    private lateinit var progressInsta: ProgressBar
+    private lateinit var progressBlog: ProgressBar
+    private lateinit var textProgressInsta: TextView
+    private lateinit var textProgressBlog: TextView
 
     // State
     private var cameraProvider: ProcessCameraProvider? = null
@@ -155,6 +170,9 @@ class MainActivity : AppCompatActivity() {
     private var locationJob: Job? = null
     private var saveJob: Job? = null
     private var pendingSaveAfterPermission = false
+    private var pendingCollageAfterPermission: Bitmap? = null
+    private var collageStep = 0
+    private var collageBefore: Bitmap? = null
 
     private var compareLabel: CompareLabel = CompareLabel.SA_SLICING
     private var missionExpanded = false
@@ -176,11 +194,26 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) loadGalleryImage(uri)
         }
 
+    private val collageLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                onCollagePicked(uri)
+            } else {
+                collageStep = 0
+                collageBefore = null
+            }
+        }
+
     private val storagePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (pendingSaveAfterPermission) {
                 pendingSaveAfterPermission = false
                 if (granted) saveCurrent() else toast("저장 권한이 없어 갤러리에 저장할 수 없습니다")
+            }
+            val collage = pendingCollageAfterPermission
+            if (collage != null) {
+                pendingCollageAfterPermission = null
+                if (granted) doSaveCollage(collage) else toast("저장 권한이 없어 갤러리에 저장할 수 없습니다")
             }
         }
 
@@ -205,6 +238,7 @@ class MainActivity : AppCompatActivity() {
         setupChips()
         setupListeners()
         loadMissionSettings()
+        updatePhotoCounterUi()
 
         timestamp = nowStamp()
         textTimestamp.text = "촬영 시각  ·  $timestamp"
@@ -221,6 +255,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshNetwork()
+        updatePhotoCounterUi()
+        updateSpotButton()
     }
 
     override fun onDestroy() {
@@ -276,6 +312,14 @@ class MainActivity : AppCompatActivity() {
         btnToggleMission = findViewById(R.id.btnToggleMission)
         missionPanel = findViewById(R.id.missionPanel)
         missionText = findViewById(R.id.missionText)
+        btnCollage = findViewById(R.id.btnCollage)
+        btnLiveGauge = findViewById(R.id.btnLiveGauge)
+        textPhotoCount = findViewById(R.id.textPhotoCount)
+        btnResetPhotoCount = findViewById(R.id.btnResetPhotoCount)
+        progressInsta = findViewById(R.id.progressInsta)
+        progressBlog = findViewById(R.id.progressBlog)
+        textProgressInsta = findViewById(R.id.textProgressInsta)
+        textProgressBlog = findViewById(R.id.textProgressBlog)
     }
 
     /** Makes the preview card exactly 4:5 (same aspect as the exported 1080x1350 image). */
@@ -335,6 +379,9 @@ class MainActivity : AppCompatActivity() {
         btnShareYoutube.setOnClickListener { shareToChannel(ShareChannel.YOUTUBE) }
         btnCopyTags.setOnClickListener { copyTags() }
         btnToggleMission.setOnClickListener { toggleMission() }
+        btnCollage.setOnClickListener { startCollage() }
+        btnResetPhotoCount.setOnClickListener { confirmResetPhotoCount() }
+        btnLiveGauge.setOnClickListener { openLiveGauge() }
 
         editTagline.doAfterTextChanged { updateHud() }
         editDownload.doAfterTextChanged { updateHud() }
@@ -389,10 +436,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showUsageGuide() {
         val message = listOf(
-            "1)  측정하기를 눌러 현재 5G 속도·지연시간을 측정해요. (핑 10회 keep-alive + 4개 스트림 8초 다운로드)",
-            "2)  촬영·갤러리로 사진을 고르고, HUD 스타일과 '5G SA 슬라이싱 / 일반 5G (NSA) 비교' 라벨을 선택해요.",
-            "3)  지정 장소 20곳 중에서 고르거나 현재 위치를 불러와요.",
-            "4)  인스타·블로그·유튜브 버튼을 누르면 캡션이 복사되고 해당 앱으로 바로 공유돼요. 저장으로 갤러리에 저장할 수도 있어요."
+            "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드. 앞 2초를 버리고 최고 3초 구간 속도(피크)를 보여줘요.",
+            "2)  촬영·갤러리로 사진을 고르고 HUD 스타일과 '5G SA 슬라이싱 / 일반 5G (NSA) 비교' 라벨을 선택해요. '🖼️ 2장 비교 합치기'는 일반 5G 사진과 5G SA 사진을 위아래로 합쳐 BEFORE / AFTER 비교 이미지를 만들어요.",
+            "3)  📍 지정 장소 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓여요. 갤러리에 저장할 때마다 '오늘 찍은 인증샷'이 자동으로 +1 되고 인스타 3장 · 블로그 8장 진행률을 보여줘요.",
+            "4)  인스타·블로그·유튜브 버튼을 누르면 캡션이 복사되고 해당 앱으로 바로 공유돼요.",
+            "5)  🎥 실시간 게이지 — 화면 녹화를 켜고 열어서 '측정 시작'을 누르면 큰 Mbps 숫자와 실시간 그래프가 이어져요. 다시 누르면 중지돼요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
@@ -409,6 +457,7 @@ class MainActivity : AppCompatActivity() {
         editMention.setText(prefs.getString(KEY_MENTION, DEFAULT_MENTION) ?: DEFAULT_MENTION)
         missionText.text = MISSION_GUIDE
         updateSpotSummary()
+        updateSpotButton()
     }
 
     private fun saveMissionSettings() {
@@ -423,19 +472,80 @@ class MainActivity : AppCompatActivity() {
         textSpotSummary.text = if (loc.isEmpty()) "지정 장소  ·  미선택" else "지정 장소  ·  $loc"
     }
 
+    /**
+     * 20-spot checklist: checkboxes mark visited spots (완료 X/20 on the button). Checking a spot also
+     * sets it as the current location for the photo label; the neutral button opens the location-only picker.
+     */
     private fun showSpotPicker() {
+        val visited = visitedSpots()
+        val checked = BooleanArray(MISSION_SPOTS.size) { MISSION_SPOTS[it] in visited }
+        val working = visited.toMutableSet()
+        var openLocationPicker = false
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("지정 장소 체크리스트 (20곳) · 완료 ${visited.count { it in MISSION_SPOTS }}/20")
+            .setMultiChoiceItems(MISSION_SPOTS.toTypedArray(), checked) { _, which, isChecked ->
+                val spot = MISSION_SPOTS[which]
+                if (isChecked) {
+                    working.add(spot)
+                    editLocation.setText(spot)
+                    updateSpotSummary()
+                    updateHud()
+                } else {
+                    working.remove(spot)
+                }
+            }
+            .setPositiveButton("저장", null)
+            .setNeutralButton("현재 위치만 지정", null)
+            .setNegativeButton("닫기", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                openLocationPicker = true
+                dialog.dismiss()
+            }
+        }
+        dialog.setOnDismissListener {
+            saveVisitedSpots(working)
+            if (openLocationPicker) showLocationOnlyPicker()
+        }
+        dialog.show()
+    }
+
+    /** 방문 체크 없이 사진에 표시할 현재 장소만 고르는 단일 선택 목록 */
+    private fun showLocationOnlyPicker() {
         val current = editLocation.text.toString().trim()
         val checked = MISSION_SPOTS.indexOf(current)
         MaterialAlertDialogBuilder(this)
-            .setTitle("지정 장소 선택 (KT 체험단 20곳)")
+            .setTitle("현재 위치로 지정할 장소 (20곳)")
             .setSingleChoiceItems(MISSION_SPOTS.toTypedArray(), checked) { dialog, which ->
                 editLocation.setText(MISSION_SPOTS[which])
                 updateSpotSummary()
+                updateHud()
                 dialog.dismiss()
                 toast("지정 장소: ${MISSION_SPOTS[which]}")
             }
             .setNegativeButton("닫기", null)
             .show()
+    }
+
+    private fun visitedSpots(): MutableSet<String> {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        return (prefs.getStringSet(KEY_VISITED_SPOTS, emptySet()) ?: emptySet()).toMutableSet()
+    }
+
+    private fun saveVisitedSpots(spots: Set<String>) {
+        val valid = HashSet(spots.filter { it in MISSION_SPOTS })
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putStringSet(KEY_VISITED_SPOTS, valid)
+            .apply()
+        updateSpotButton()
+    }
+
+    private fun updateSpotButton() {
+        val done = visitedSpots().count { it in MISSION_SPOTS }
+        btnPickSpot.text = "📍 지정 장소 선택 (20곳) · 완료 ${done}/20"
     }
 
     private fun toggleMission() {
@@ -840,6 +950,7 @@ class MainActivity : AppCompatActivity() {
         saveJob = lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { writeToGallery(bitmap) }
+                incrementPhotoCount()
                 Toast.makeText(
                     this@MainActivity,
                     "갤러리에 저장했습니다 · ${result.displayPath}",
@@ -952,6 +1063,200 @@ class MainActivity : AppCompatActivity() {
                 btnShare.isEnabled = true
             }
         }
+    }
+
+    // ------------------------------------------------------------ 2-photo comparison collage
+
+    private fun startCollage() {
+        collageStep = 1
+        collageBefore = null
+        toast("첫 번째 사진 (비교 전 · 일반 5G)을 선택하세요")
+        collageLauncher.launch("image/*")
+    }
+
+    private fun onCollagePicked(uri: Uri) {
+        lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) { decodeUriOriented(uri) }
+            if (bmp == null) {
+                toast("사진을 불러오지 못했습니다")
+                collageStep = 0
+                collageBefore = null
+                return@launch
+            }
+            if (collageStep == 1) {
+                collageBefore = bmp
+                collageStep = 2
+                toast("두 번째 사진 (5G SA)을 선택하세요")
+                collageLauncher.launch("image/*")
+            } else {
+                val before = collageBefore
+                collageStep = 0
+                collageBefore = null
+                if (before == null) return@launch
+                showCollageResult(before, bmp)
+            }
+        }
+    }
+
+    private fun showCollageResult(before: Bitmap, after: Bitmap) {
+        val loc = editLocation.text.toString().trim().ifBlank { "위치 미확인" }
+        val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
+        val stamp = nowStamp()
+        lifecycleScope.launch {
+            val collage = withContext(Dispatchers.Default) {
+                CollageRenderer.render(before, after, loc, tags, stamp)
+            }
+            showCollageDialog(collage, loc)
+        }
+    }
+
+    private fun showCollageDialog(collage: Bitmap, location: String) {
+        val pad = dp(16)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, dp(4))
+        }
+        val preview = ImageView(this).apply {
+            setImageBitmap(collage)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(380)
+            )
+        }
+        container.addView(preview)
+        val hint = TextView(this).apply {
+            text = "위: BEFORE · 일반 5G   /   아래: AFTER · 5G SA"
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        }
+        container.addView(hint)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("2장 비교 합성 완료")
+            .setView(container)
+            .setPositiveButton("💾 갤러리에 저장") { _, _ -> saveCollageToGallery(collage) }
+            .setNeutralButton("공유") { _, _ -> shareCollage(collage, location) }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun saveCollageToGallery(collage: Bitmap) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingCollageAfterPermission = collage
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        doSaveCollage(collage)
+    }
+
+    private fun doSaveCollage(collage: Bitmap) {
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { writeToGallery(collage) }
+                incrementPhotoCount()
+                Toast.makeText(
+                    this@MainActivity,
+                    "비교 이미지를 갤러리에 저장했습니다 · ${result.displayPath}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.e(TAG, "비교 이미지 저장 실패", t)
+                toast("저장에 실패했습니다: ${t.message ?: "오류"}")
+            }
+        }
+    }
+
+    private fun shareCollage(collage: Bitmap, location: String) {
+        lifecycleScope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) { writeShareFile(collage) }
+                val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
+                val text = "BEFORE 일반 5G  →  AFTER 5G SA\n📍 $location\n$tags"
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/jpeg"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = ClipData.newUri(contentResolver, "5G SA SNAP 비교", uri)
+                }
+                startActivity(Intent.createChooser(intent, "비교 이미지 공유하기"))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                toast("공유를 열 수 없습니다: ${t.message ?: "오류"}")
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    // ------------------------------------------------------------ live gauge (Reels / Shorts)
+
+    private fun openLiveGauge() {
+        val intent = Intent(this, LiveGaugeActivity::class.java).apply {
+            putExtra(LiveGaugeActivity.EXTRA_LOCATION, editLocation.text.toString().trim())
+            putExtra(LiveGaugeActivity.EXTRA_HASHTAGS, editHashtags.text.toString().trim())
+        }
+        startActivity(intent)
+    }
+
+    // ------------------------------------------------------------ today's photo counter
+
+    private fun todayKey(): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+
+    private fun photoCountToday(): Int {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getString(KEY_PHOTO_DATE, "") != todayKey()) return 0
+        return prefs.getInt(KEY_PHOTO_COUNT, 0)
+    }
+
+    private fun setPhotoCountToday(count: Int) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_PHOTO_DATE, todayKey())
+            .putInt(KEY_PHOTO_COUNT, count.coerceAtLeast(0))
+            .apply()
+        updatePhotoCounterUi()
+    }
+
+    private fun incrementPhotoCount() = setPhotoCountToday(photoCountToday() + 1)
+
+    private fun updatePhotoCounterUi() {
+        val n = photoCountToday()
+        textPhotoCount.text = "오늘 찍은 인증샷  ·  ${n}장"
+        val insta = n.coerceAtMost(INSTA_PHOTO_GOAL)
+        val blog = n.coerceAtMost(BLOG_PHOTO_GOAL)
+        progressInsta.max = INSTA_PHOTO_GOAL
+        progressInsta.progress = insta
+        progressBlog.max = BLOG_PHOTO_GOAL
+        progressBlog.progress = blog
+        textProgressInsta.text =
+            "인스타 ${INSTA_PHOTO_GOAL}장  ${insta}/${INSTA_PHOTO_GOAL}" + if (n >= INSTA_PHOTO_GOAL) "  ✓" else ""
+        textProgressBlog.text =
+            "블로그 ${BLOG_PHOTO_GOAL}장  ${blog}/${BLOG_PHOTO_GOAL}" + if (n >= BLOG_PHOTO_GOAL) "  ✓" else ""
+        textProgressInsta.setTextColor(
+            ContextCompat.getColor(this, if (n >= INSTA_PHOTO_GOAL) R.color.accent else R.color.muted)
+        )
+        textProgressBlog.setTextColor(
+            ContextCompat.getColor(this, if (n >= BLOG_PHOTO_GOAL) R.color.accent else R.color.muted)
+        )
+    }
+
+    private fun confirmResetPhotoCount() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("오늘 찍은 인증샷 기록 초기화")
+            .setMessage("오늘 저장한 인증샷 숫자를 0장으로 되돌릴까요? 갤러리에 저장된 사진은 지워지지 않습니다.")
+            .setPositiveButton("초기화") { _, _ ->
+                setPhotoCountToday(0)
+                toast("오늘 찍은 인증샷 기록을 초기화했습니다")
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     private fun toast(message: String) {
