@@ -63,6 +63,12 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <!-- v0.8.0: HUD가 입혀진 9:16 영상 녹화 (카메라 + 스토리 HUD + 화면 녹화) -->
+        <activity
+            android:name=".HudVideoActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
         <service
             android:name=".ScreenRecordService"
             android:exported="false"

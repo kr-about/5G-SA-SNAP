@@ -207,6 +207,42 @@
                     android:letterSpacing="0.08"
                     android:shadowColor="#AA000000"
                     android:shadowRadius="6"
+                    android:text="UPLOAD"
+                    android:textColor="@color/muted"
+                    android:textSize="9sp" />
+
+                <TextView
+                    android:id="@+id/tvUpload"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:maxLines="1"
+                    android:shadowColor="#AA000000"
+                    android:shadowRadius="6"
+                    android:text="… Mbps"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="24dp"
+                android:background="#33FFFFFF" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:shadowColor="#AA000000"
+                    android:shadowRadius="6"
                     android:text="LATENCY"
                     android:textColor="@color/muted"
                     android:textSize="9sp" />
@@ -336,7 +372,7 @@
                 android:shadowColor="#CC000000"
                 android:shadowRadius="8"
                 android:singleLine="true"
-                android:text="👥 군집도: 여유"
+                android:text="🛰 안정성"
                 android:textColor="@color/accent"
                 android:textSize="14sp"
                 android:textStyle="bold"

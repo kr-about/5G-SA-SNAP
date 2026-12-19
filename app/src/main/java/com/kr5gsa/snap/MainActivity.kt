@@ -34,14 +34,6 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.FallbackStrategy
-import androidx.camera.video.MediaStoreOutputOptions
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
-import androidx.camera.video.Recorder
-import androidx.camera.video.Recording
-import androidx.camera.video.VideoCapture
-import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -83,35 +75,12 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_PHOTO_COUNT = "photo_count"
         private const val KEY_VIDEO_DATE = "video_count_date"
         private const val KEY_VIDEO_COUNT = "video_count"
-        private const val KEY_CONGESTION = "congestion_level"
         private const val INSTA_PHOTO_GOAL = 3
         private const val BLOG_PHOTO_GOAL = 8
-        private const val REC_COLOR = 0xFFFF5A3C.toInt()
-        private const val REC_GOAL_SEC = 30
 
-        /** 5G SA 현장 스팟 20곳 (전단지 기준) */
-        val SPOTS = listOf(
-            "서울 명동 일대",
-            "서울 광화문광장",
-            "서울 잠실 롯데월드타워",
-            "용인 에버랜드",
-            "대전 엑스포과학공원 한빛탑",
-            "광주 국립아시아문화전당",
-            "대구 이월드",
-            "부산 영화의 전당",
-            "서울 고척 스카이돔",
-            "서울 올림픽공원 KSPO DOME",
-            "인천 인스파이어 아레나",
-            "서울 여의도 한강공원 눈썰매장",
-            "서울 뚝섬 한강공원 눈썰매장",
-            "서울광장 스케이트장",
-            "서울 보신각 일대",
-            "인천 정서진",
-            "대구 국채보상운동 기념공원",
-            "울산 간절곶",
-            "부산 광안리 해수욕장",
-            "부산 해운대 해수욕장"
-        )
+        /** 5G SA 현장 스팟 20곳 (전단지 기준) — 좌표는 [Spots]에 정의됩니다 (v0.8.0 GPS 자동 매칭) */
+        val SPOTS: List<Spot> = Spots.ALL
+        val SPOT_NAMES: List<String> = Spots.NAMES
 
         /** 채널별 업로드 팁 (KT 5G SA 전단지 기준) */
         const val UPLOAD_TIPS =
@@ -137,7 +106,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var photoPreview: ImageView
     private lateinit var hudOverlay: HudOverlayView
     private lateinit var previewHint: TextView
-    private lateinit var videoRecBadge: TextView
     private lateinit var btnCapture: MaterialButton
     private lateinit var btnGallery: MaterialButton
     private lateinit var btnBackToCamera: TextView
@@ -147,15 +115,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var networkStatus: TextView
     private lateinit var networkDetail: TextView
     private lateinit var btnRefreshNetwork: TextView
-    private lateinit var chipGroupCongestion: ChipGroup
-    private lateinit var textCongestionDesc: TextView
     private lateinit var chipGroupStyle: ChipGroup
     private lateinit var editTagline: EditText
     private lateinit var saveHint: TextView
     private lateinit var btnMeasure: MaterialButton
     private lateinit var measureProgress: ProgressBar
     private lateinit var measureStatus: TextView
+    private lateinit var textStability: TextView
     private lateinit var editDownload: EditText
+    private lateinit var editUpload: EditText
     private lateinit var editLatency: EditText
     private lateinit var editJitter: EditText
     private lateinit var editLocation: EditText
@@ -182,6 +150,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBlog: ProgressBar
     private lateinit var textProgressInsta: TextView
     private lateinit var textProgressBlog: TextView
+    // v0.8.0: 접었다 펴는 보조 패널들
+    private lateinit var btnToggleNetwork: TextView
+    private lateinit var panelNetwork: View
+    private lateinit var btnToggleMetrics: TextView
+    private lateinit var panelMetrics: View
+    private lateinit var btnToggleShare: TextView
+    private lateinit var panelShare: View
 
     // State
     private var cameraProvider: ProcessCameraProvider? = null
@@ -193,19 +168,16 @@ class MainActivity : AppCompatActivity() {
     private var locationJob: Job? = null
     private var saveJob: Job? = null
     private var pendingSaveAfterPermission = false
-    private var pendingRecordAfterStoragePermission = false
-    private var pendingStartAfterAudioPermission = false
 
-    // CameraX video recording (YouTube / Reels mode)
+    // v0.8.0: 동영상 모드는 HUD가 입혀진 9:16 영상(HudVideoActivity + ScreenRecordService)으로 녹화합니다.
     private var captureMode: CaptureMode = CaptureMode.PHOTO
-    private var videoCapture: VideoCapture<Recorder>? = null
-    private var recording: Recording? = null
-    private var videoRecStartedMs = 0L
-    private var videoTimerJob: Job? = null
     private var recordedVideoUri: Uri? = null
 
-    private var congestion: CongestionLevel = CongestionLevel.QUIET
     private var tipsExpanded = false
+    private var networkExpanded = false
+    private var metricsExpanded = false
+    private var shareExpanded = false
+    private var lastFix: LocationHelper.Place? = null
     private var hudStyle: HudStyle = HudStyle.NRC_BOLD
     private var network: NetworkMonitor.Snapshot =
         NetworkMonitor.Snapshot("5G SA", "네트워크 감지 중", "잠시만 기다려 주세요.", true, true, true)
@@ -230,18 +202,20 @@ class MainActivity : AppCompatActivity() {
                 pendingSaveAfterPermission = false
                 if (granted) saveCurrent() else toast("저장 권한이 없어 갤러리에 저장할 수 없습니다")
             }
-            if (pendingRecordAfterStoragePermission) {
-                pendingRecordAfterStoragePermission = false
-                if (granted) startVideoRecordingFlow() else toast("저장 권한이 없어 동영상을 저장할 수 없어요")
-            }
         }
 
-    private val audioPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            if (pendingStartAfterAudioPermission) {
-                pendingStartAfterAudioPermission = false
-                startVideoRecording()
-            }
+    /** v0.8.0: HUD 영상 모드가 저장한 영상 URI를 돌려받으면 공유 버튼과 오늘 기록에 바로 반영합니다. */
+    private val hudVideoLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            val uriText = result.data?.getStringExtra(HudVideoActivity.EXTRA_RESULT_VIDEO_URI) ?: return@registerForActivityResult
+            recordedVideoUri = Uri.parse(uriText)
+            incrementVideoCount()
+            Toast.makeText(
+                this,
+                "HUD 영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요! '동영상 공유하기'나 유튜브·인스타 버튼으로 공유해 보세요.",
+                Toast.LENGTH_LONG
+            ).show()
         }
 
     /** v0.5.1: 라이브 속도캠 화면이 측정값을 돌려주면 HUD 입력칸에 자동 반영합니다. */
@@ -278,7 +252,6 @@ class MainActivity : AppCompatActivity() {
         timestamp = nowStamp()
         textTimestamp.text = "촬영 시각  ·  $timestamp"
         editTagline.setText(DEFAULT_TAGLINE)
-        updateCongestionDesc()
         updateCaptureModeUi()
 
         refreshNetwork()
@@ -296,16 +269,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (recording != null) stopVideoRecording()
     }
 
     override fun onDestroy() {
         measureJob?.cancel()
         locationJob?.cancel()
         saveJob?.cancel()
-        videoTimerJob?.cancel()
-        recording?.stop()
-        recording = null
         window.decorView.removeCallbacks(timestampTicker)
         cameraProvider?.unbindAll()
         NetworkMonitor.stop()
@@ -320,7 +289,6 @@ class MainActivity : AppCompatActivity() {
         photoPreview = findViewById(R.id.photoPreview)
         hudOverlay = findViewById(R.id.hudOverlay)
         previewHint = findViewById(R.id.previewHint)
-        videoRecBadge = findViewById(R.id.videoRecBadge)
         btnCapture = findViewById(R.id.btnCapture)
         btnGallery = findViewById(R.id.btnGallery)
         btnBackToCamera = findViewById(R.id.btnBackToCamera)
@@ -330,15 +298,15 @@ class MainActivity : AppCompatActivity() {
         networkStatus = findViewById(R.id.networkStatus)
         networkDetail = findViewById(R.id.networkDetail)
         btnRefreshNetwork = findViewById(R.id.btnRefreshNetwork)
-        chipGroupCongestion = findViewById(R.id.chipGroupCongestion)
-        textCongestionDesc = findViewById(R.id.textCongestionDesc)
         chipGroupStyle = findViewById(R.id.chipGroupStyle)
         editTagline = findViewById(R.id.editTagline)
         saveHint = findViewById(R.id.saveHint)
         btnMeasure = findViewById(R.id.btnMeasure)
         measureProgress = findViewById(R.id.measureProgress)
         measureStatus = findViewById(R.id.measureStatus)
+        textStability = findViewById(R.id.textStability)
         editDownload = findViewById(R.id.editDownload)
+        editUpload = findViewById(R.id.editUpload)
         editLatency = findViewById(R.id.editLatency)
         editJitter = findViewById(R.id.editJitter)
         editLocation = findViewById(R.id.editLocation)
@@ -365,6 +333,12 @@ class MainActivity : AppCompatActivity() {
         progressBlog = findViewById(R.id.progressBlog)
         textProgressInsta = findViewById(R.id.textProgressInsta)
         textProgressBlog = findViewById(R.id.textProgressBlog)
+        btnToggleNetwork = findViewById(R.id.btnToggleNetwork)
+        panelNetwork = findViewById(R.id.panelNetwork)
+        btnToggleMetrics = findViewById(R.id.btnToggleMetrics)
+        panelMetrics = findViewById(R.id.panelMetrics)
+        btnToggleShare = findViewById(R.id.btnToggleShare)
+        panelShare = findViewById(R.id.panelShare)
     }
 
     /** Makes the preview card exactly 4:5 (same aspect as the exported 1080x1350 image). */
@@ -380,28 +354,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupChips() {
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        congestion = runCatching {
-            CongestionLevel.valueOf(
-                prefs.getString(KEY_CONGESTION, CongestionLevel.QUIET.name) ?: CongestionLevel.QUIET.name
-            )
-        }.getOrDefault(CongestionLevel.QUIET)
-        chipGroupCongestion.check(congestionChipId(congestion))
-        chipGroupCongestion.setOnCheckedStateChangeListener { _, checkedIds ->
-            val id: Int = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            congestion = when (id) {
-                R.id.chipCongestionNormal -> CongestionLevel.NORMAL
-                R.id.chipCongestionBusy -> CongestionLevel.BUSY
-                R.id.chipCongestionVeryBusy -> CongestionLevel.VERY_BUSY
-                else -> CongestionLevel.QUIET
-            }
-            prefs.edit().putString(KEY_CONGESTION, congestion.name).apply()
-            updateCongestionDesc()
-            updateHud()
-        }
-
         chipGroupCaptureMode.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (recording != null) return@setOnCheckedStateChangeListener
             val id: Int = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
             val mode = if (id == R.id.chipModeVideo) CaptureMode.VIDEO else CaptureMode.PHOTO
             if (mode != captureMode) switchCaptureMode(mode)
@@ -417,18 +370,6 @@ class MainActivity : AppCompatActivity() {
             }
             updateHud()
         }
-    }
-
-    private fun congestionChipId(level: CongestionLevel): Int = when (level) {
-        CongestionLevel.QUIET -> R.id.chipCongestionQuiet
-        CongestionLevel.NORMAL -> R.id.chipCongestionNormal
-        CongestionLevel.BUSY -> R.id.chipCongestionBusy
-        CongestionLevel.VERY_BUSY -> R.id.chipCongestionVeryBusy
-    }
-
-    private fun updateCongestionDesc() {
-        textCongestionDesc.text =
-            "선택: ${congestion.label}  ·  칩을 누르면 HUD와 캡션에 바로 표시돼요."
     }
 
     private fun setupListeners() {
@@ -456,8 +397,14 @@ class MainActivity : AppCompatActivity() {
         btnResetPhotoCount.setOnClickListener { confirmResetPhotoCount() }
         btnLiveGauge.setOnClickListener { openLiveGauge() }
 
+        // v0.8.0: 접었다 펴는 보조 패널 토글
+        btnToggleNetwork.setOnClickListener { toggleSection(Section.NETWORK) }
+        btnToggleMetrics.setOnClickListener { toggleSection(Section.METRICS) }
+        btnToggleShare.setOnClickListener { toggleSection(Section.SHARE) }
+
         editTagline.doAfterTextChanged { updateHud() }
         editDownload.doAfterTextChanged { updateHud() }
+        editUpload.doAfterTextChanged { updateHud() }
         editLatency.doAfterTextChanged { updateHud() }
         editJitter.doAfterTextChanged { updateHud() }
         editLocation.doAfterTextChanged {
@@ -466,6 +413,29 @@ class MainActivity : AppCompatActivity() {
         }
         editHashtags.doAfterTextChanged { saveShareSettings() }
         editMention.doAfterTextChanged { saveShareSettings() }
+    }
+
+    private enum class Section { NETWORK, METRICS, SHARE }
+
+    /** v0.8.0: 보조 패널은 기본 접힘 — 토글로 펼쳐서 스크롤을 줄입니다. */
+    private fun toggleSection(section: Section) {
+        when (section) {
+            Section.NETWORK -> {
+                networkExpanded = !networkExpanded
+                panelNetwork.visibility = if (networkExpanded) View.VISIBLE else View.GONE
+                btnToggleNetwork.text = if (networkExpanded) "▴ 네트워크 상세 접기" else "▸ 네트워크 상세 보기"
+            }
+            Section.METRICS -> {
+                metricsExpanded = !metricsExpanded
+                panelMetrics.visibility = if (metricsExpanded) View.VISIBLE else View.GONE
+                btnToggleMetrics.text = if (metricsExpanded) "▴ 수치 · 위치 직접 입력 접기" else "▸ 수치 · 위치 직접 입력 (태그라인)"
+            }
+            Section.SHARE -> {
+                shareExpanded = !shareExpanded
+                panelShare.visibility = if (shareExpanded) View.VISIBLE else View.GONE
+                btnToggleShare.text = if (shareExpanded) "▴ 해시태그 · 멘션 · 스팟 · 채널별 팁 접기" else "▸ 해시태그 · 멘션 · 스팟 · 채널별 팁"
+            }
+        }
     }
 
     // ------------------------------------------------------------ permissions + network
@@ -509,11 +479,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun showUsageGuide() {
         val message = listOf(
-            "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드. 앞 2초를 버리고 최고 3초 구간 속도(피크)를 보여줘요.",
-            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일과 군집도(여유·보통·혼잡·초혼잡) 칩을 선택하면 HUD와 캡션에 바로 표시돼요. 태그라인도 바꿀 수 있어요.",
-            "3)  🎬 동영상 모드 — 위의 [📷 사진 모드 | 🎬 동영상 모드]에서 동영상 모드로 바꾸고 '🎬 녹화 시작'을 누르면 30초+ 카메라 영상이 갤러리(Movies/5G-SA-SNAP)에 자동 저장되고 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
-            "4)  📍 주요 스팟 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓이고, 사진·영상을 갤러리에 저장할 때마다 오늘의 기록이 +1 돼요.",
-            "5)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요."
+            "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드, 이어서 Cloudflare 업로드 6초 측정. 앞 구간을 버리고 피크 구간 속도를 보여줘요. 지연·지터로 안정성(초저지연 안정 ~ 고부하 구간)은 자동 판정돼요.",
+            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일 칩을 고르면 미리보기에 바로 반영돼요. 촬영 버튼 바로 아래 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요.",
+            "3)  🎬 동영상 모드 — '🎬 HUD 영상 녹화'를 누르면 카운트다운 뒤 HUD(5G SA·속도·위치·시각)가 입혀진 9:16 영상이 녹화되고, 화면을 탭하면 갤러리(Movies/5G-SA-SNAP)에 저장돼요. 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
+            "4)  📍 주요 스팟 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓여요. '현재 위치'를 누르면 GPS로 가까운 지정 스팟(1.5km 이내)을 찾아 원탭으로 설정할 수 있어요.",
+            "5)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요.",
+            "6)  ▸ 접힌 패널 — '네트워크 상세' '수치·위치 직접 입력' '해시태그·멘션·스팟·채널별 팁'은 필요할 때만 펼쳐서 써요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
@@ -548,7 +519,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSpotSummary() {
         val loc = editLocation.text.toString().trim()
-        textSpotSummary.text = if (loc.isEmpty()) "현장 스팟  ·  미선택" else "현장 스팟  ·  $loc"
+        val near = nearestSpotMatch()
+        val nearText = if (near != null) {
+            "  ·  가까운 지정 스팟: ${near.first.name} (${Spots.formatDistance(near.second)})"
+        } else ""
+        textSpotSummary.text = if (loc.isEmpty()) "현장 스팟  ·  미선택$nearText" else "현장 스팟  ·  $loc$nearText"
+    }
+
+    /** v0.8.0: 마지막 GPS 좌표에서 1.5km 안에 있는 가장 가까운 지정 스팟 */
+    private fun nearestSpotMatch(): Pair<Spot, Double>? {
+        val fix = lastFix ?: return null
+        return Spots.nearest(fix.latitude, fix.longitude)
     }
 
     /**
@@ -557,14 +538,17 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showSpotPicker() {
         val visited = visitedSpots()
-        val checked = BooleanArray(SPOTS.size) { SPOTS[it] in visited }
+        val names = SPOT_NAMES
+        val checked = BooleanArray(SPOTS.size) { SPOTS[it].name in visited }
         val working = visited.toMutableSet()
         var openLocationPicker = false
+        val near = nearestSpotMatch()
+        val nearHint = if (near != null) "\n가까운 지정 스팟: ${near.first.name} (${Spots.formatDistance(near.second)})" else ""
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("주요 스팟 체크리스트 (20곳) · 완료 ${visited.count { it in SPOTS }}/20")
-            .setMultiChoiceItems(SPOTS.toTypedArray(), checked) { _, which, isChecked ->
-                val spot = SPOTS[which]
+            .setTitle("주요 스팟 체크리스트 (20곳) · 완료 ${visited.count { it in SPOT_NAMES }}/20$nearHint")
+            .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, isChecked ->
+                val spot = SPOTS[which].name
                 if (isChecked) {
                     working.add(spot)
                     editLocation.setText(spot)
@@ -595,15 +579,20 @@ class MainActivity : AppCompatActivity() {
     /** 방문 체크 없이 사진에 표시할 현재 장소만 고르는 단일 선택 목록 */
     private fun showLocationOnlyPicker() {
         val current = editLocation.text.toString().trim()
-        val checked = SPOTS.indexOf(current)
+        val names = SPOT_NAMES
+        val checked = names.indexOf(current)
+        val near = nearestSpotMatch()
+        val title = if (near != null) {
+            "현재 위치로 지정할 스팟\n가까운 지정 스팟: ${near.first.name} (${Spots.formatDistance(near.second)})"
+        } else "현재 위치로 지정할 스팟 (20곳)"
         MaterialAlertDialogBuilder(this)
-            .setTitle("현재 위치로 지정할 스팟 (20곳)")
-            .setSingleChoiceItems(SPOTS.toTypedArray(), checked) { dialog, which ->
-                editLocation.setText(SPOTS[which])
+            .setTitle(title)
+            .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
+                editLocation.setText(names[which])
                 updateSpotSummary()
                 updateHud()
                 dialog.dismiss()
-                toast("현장 스팟: ${SPOTS[which]}")
+                toast("현장 스팟: ${names[which]}")
             }
             .setNegativeButton("닫기", null)
             .show()
@@ -615,15 +604,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveVisitedSpots(spots: Set<String>) {
-        val valid = HashSet(spots.filter { it in SPOTS })
+        val valid = HashSet(spots.filter { it in SPOT_NAMES })
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putStringSet(KEY_VISITED_SPOTS, valid)
             .apply()
         updateSpotButton()
     }
 
+    private fun markSpotVisited(name: String) {
+        if (name !in SPOT_NAMES) return
+        val visited = visitedSpots()
+        visited.add(name)
+        saveVisitedSpots(visited)
+    }
+
     private fun updateSpotButton() {
-        val done = visitedSpots().count { it in SPOTS }
+        val done = visitedSpots().count { it in SPOT_NAMES }
         btnPickSpot.text = "📍 주요 스팟 선택 (20곳) · 완료 ${done}/20"
     }
 
@@ -642,25 +638,29 @@ class MainActivity : AppCompatActivity() {
     private fun buildCaption(channel: ShareChannel? = null): String {
         val loc = editLocation.text.toString().trim().ifBlank { "위치 미확인" }
         val dl = cleanValue(editDownload.text.toString())
+        val ul = cleanValue(editUpload.text.toString())
         val lat = cleanValue(editLatency.text.toString())
         val jit = cleanValue(editJitter.text.toString())
         val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
         val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
-        val includeMention = channel == ShareChannel.INSTAGRAM
-        return buildString {
-            appendLine("📍 $loc")
-            appendLine("👥 ${congestion.label}")
-            appendLine("⚡ 다운로드 ${dl} Mbps · 지연 ${lat} ms · 지터 ${jit} ms")
-            appendLine()
-            if (includeMention && mention.isNotEmpty()) appendLine(mention)
-            append(tags)
-            if (channel == ShareChannel.BLOG) {
-                appendLine()
-                appendLine()
-                append(BLOG_DISCLOSURE)
-            }
-        }.trim()
+        return ReviewDrafts.build(
+            channel,
+            ReviewDrafts.Params(
+                location = loc,
+                badge = network.badge,
+                stability = StabilityLevel.from(parseNum(editLatency.text.toString()), parseNum(editJitter.text.toString())),
+                download = dl,
+                upload = ul,
+                latency = lat,
+                jitter = jit,
+                timestamp = if (timestamp.isBlank()) nowStamp() else timestamp,
+                tags = tags,
+                mention = mention
+            )
+        )
     }
+
+    private fun parseNum(raw: String): Double? = raw.trim().toDoubleOrNull()
 
     private fun copyTags() {
         val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
@@ -674,7 +674,7 @@ class MainActivity : AppCompatActivity() {
         if (captureMode == CaptureMode.VIDEO) {
             val videoUri = recordedVideoUri
             if (videoUri == null) {
-                toast("먼저 🎬 녹화 시작으로 동영상을 녹화해 주세요")
+                toast("먼저 🎬 동영상 모드에서 HUD 영상 녹화를 해 주세요")
                 return
             }
             val caption = buildCaption(channel)
@@ -757,38 +757,21 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    /** Binds Preview + ImageCapture in photo mode, or Preview + VideoCapture(Recorder) in video mode. */
+    /** Binds Preview + ImageCapture — 사진 모드 카메라 (v0.8.0: 동영상은 [HudVideoActivity]가 담당) */
     private fun bindCameraUseCases(provider: ProcessCameraProvider) {
         val preview = Preview.Builder().build()
         preview.setSurfaceProvider(cameraPreview.surfaceProvider)
         provider.unbindAll()
-        if (captureMode == CaptureMode.VIDEO) {
-            val recorder = Recorder.Builder()
-                .setQualitySelector(
-                    QualitySelector.from(
-                        Quality.FHD,
-                        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
-                    )
-                )
-                .build()
-            val capture = VideoCapture.withOutput(recorder)
-            videoCapture = capture
-            imageCapture = null
-            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-        } else {
-            val capture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .build()
-            imageCapture = capture
-            videoCapture = null
-            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-        }
+        val capture = ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
+        imageCapture = capture
+        provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
         cameraReady = true
         if (photoBitmap == null) previewHint.visibility = View.GONE
     }
 
     private fun switchCaptureMode(mode: CaptureMode) {
-        if (recording != null) return
         captureMode = mode
         photoBitmap = null
         photoPreview.setImageDrawable(null)
@@ -811,18 +794,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateCaptureModeUi() {
         val isVideo = captureMode == CaptureMode.VIDEO
-        hudOverlay.visibility = if (isVideo) View.GONE else View.VISIBLE
-        btnCapture.text = if (isVideo) "🎬  녹화 시작" else "📷  촬영"
+        // v0.8.0: 동영상 모드에서도 HUD가 미리보기에 보이고 그대로 영상에 입혀집니다.
+        hudOverlay.visibility = View.VISIBLE
+        btnCapture.text = if (isVideo) "🎬  HUD 영상 녹화" else "📷  촬영"
         btnCapture.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
         btnCapture.setTextColor(0xFF0B0D10.toInt())
         btnGallery.visibility = if (isVideo) View.GONE else View.VISIBLE
         textVideoModeHint.visibility = if (isVideo) View.VISIBLE else View.GONE
-        videoRecBadge.visibility = View.GONE
         btnBackToCamera.visibility = View.GONE
         saveHint.text = if (isVideo) {
-            "💡 동영상 모드는 녹화를 마치면 갤러리(Movies/5G-SA-SNAP)에 자동 저장돼요. 오른쪽 '동영상 공유하기'로 공유할 수 있어요."
+            "💡 동영상 모드는 HUD가 입혀진 9:16 영상으로 갤러리(Movies/5G-SA-SNAP)에 저장돼요."
         } else {
-            "💡 촬영·선택한 사진은 아래 '갤러리에 저장'을 눌러야 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
+            "💡 촬영·선택한 사진은 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
         }
         btnSave.visibility = if (isVideo) View.GONE else View.VISIBLE
         btnShare.text = if (isVideo) "동영상 공유하기" else "공유하기"
@@ -835,179 +818,29 @@ class MainActivity : AppCompatActivity() {
             capturePhoto()
             return
         }
-        if (recording != null) {
-            stopVideoRecording()
-        } else {
-            startVideoRecordingFlow()
-        }
+        startHudVideo()
     }
 
-    private fun startVideoRecordingFlow() {
-        if (recording != null) return
+    /**
+     * v0.8.0: 동영상 모드 — HUD가 입혀진 9:16 영상을 [HudVideoActivity]에서 녹화합니다.
+     * 카운트다운 → 화면 녹화 동의 → 녹화(카메라 + 스토리 HUD) → 화면 탭으로 종료·저장.
+     */
+    private fun startHudVideo() {
         if (captureMode != CaptureMode.VIDEO) return
-        if (videoCapture == null || !cameraReady) {
-            toast("카메라가 아직 준비되지 않았습니다")
-            return
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingRecordAfterStoragePermission = true
-            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            return
-        }
-        // 마이크 권한을 아직 안 받았다면 한 번 요청하고, 거절되면 무음(무음원)으로 녹화합니다.
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingStartAfterAudioPermission = true
-            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            return
-        }
-        startVideoRecording()
-    }
-
-    private fun startVideoRecording() {
-        val capture = videoCapture ?: return
-        if (recording != null || captureMode != CaptureMode.VIDEO) return
-        val name = "5G-SA-SNAP_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
-        val now = System.currentTimeMillis()
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.MediaColumns.DATE_ADDED, now / 1000)
-            put(MediaStore.MediaColumns.DATE_MODIFIED, now / 1000)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.put(
-                MediaStore.Video.Media.RELATIVE_PATH,
-                Environment.DIRECTORY_MOVIES + "/5G-SA-SNAP"
+        val data = currentData()
+        val intent = Intent(this, HudVideoActivity::class.java).apply {
+            putExtra(HudVideoActivity.EXTRA_LOCATION, editLocation.text.toString().trim())
+            putExtra(HudVideoActivity.EXTRA_DOWNLOAD, data.download)
+            putExtra(HudVideoActivity.EXTRA_UPLOAD, data.upload)
+            putExtra(HudVideoActivity.EXTRA_LATENCY, data.latency)
+            putExtra(HudVideoActivity.EXTRA_JITTER, data.jitter)
+            putExtra(HudVideoActivity.EXTRA_TAGLINE, data.tagline)
+            putExtra(
+                HudVideoActivity.EXTRA_STABILITY,
+                if (data.stability == StabilityLevel.UNKNOWN) "" else data.stability.label
             )
-        } else {
-            val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "5G-SA-SNAP"
-            )
-            if (!dir.exists()) dir.mkdirs()
-            @Suppress("DEPRECATION")
-            values.put(MediaStore.Video.Media.DATA, File(dir, name).absolutePath)
         }
-        val options = MediaStoreOutputOptions.Builder(
-            contentResolver,
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(values).build()
-
-        val hasAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        try {
-            val pending = capture.output.prepareRecording(this, options)
-            val started = if (hasAudio) {
-                pending.withAudioEnabled().start(ContextCompat.getMainExecutor(this)) { event ->
-                    onVideoRecordEvent(event)
-                }
-            } else {
-                pending.start(ContextCompat.getMainExecutor(this)) { event ->
-                    onVideoRecordEvent(event)
-                }
-            }
-            recording = started
-            videoRecStartedMs = SystemClock.elapsedRealtime()
-            showVideoRecordingUi(true)
-            if (!hasAudio) toast("마이크 권한이 없어 무음으로 녹화합니다")
-            else toast("녹화를 시작했습니다 · 30초 이상 찍어 보세요")
-        } catch (t: Throwable) {
-            Log.e(TAG, "동영상 녹화 시작 실패", t)
-            recording = null
-            showVideoRecordingUi(false)
-            toast("동영상 녹화를 시작하지 못했습니다: ${t.message ?: "오류"}")
-        }
-    }
-
-    private fun onVideoRecordEvent(event: VideoRecordEvent) {
-        when (event) {
-            is VideoRecordEvent.Finalize -> {
-                val uri: Uri? = event.outputResults.outputUri
-                val savedUri: Uri? = if (!event.hasError() && uri != null && uri != Uri.EMPTY) uri else null
-                recording = null
-                stopVideoTimer()
-                showVideoRecordingUi(false)
-                if (savedUri != null) {
-                    recordedVideoUri = savedUri
-                    incrementVideoCount()
-                    Toast.makeText(
-                        this,
-                        "동영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요! 유튜브·인스타 버튼으로 공유해 보세요.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    toast("동영상 녹화가 저장되지 못했습니다 (오류 ${event.error})")
-                }
-            }
-            is VideoRecordEvent.Status -> {
-                // REC 타이머는 활동 자체 시계로 갱신합니다.
-            }
-            else -> { }
-        }
-    }
-
-    private fun showVideoRecordingUi(isRecording: Boolean) {
-        if (isRecording) {
-            videoRecBadge.visibility = View.VISIBLE
-            videoRecBadge.setTextColor(REC_COLOR)
-            videoRecBadge.text = "● REC 00:00 / 30초 권장"
-            btnCapture.isEnabled = true
-            btnCapture.text = "■  녹화 중지"
-            btnCapture.backgroundTintList = ColorStateList.valueOf(REC_COLOR)
-            btnCapture.setTextColor(0xFF0B0D10.toInt())
-            setCaptureModeChipsEnabled(false)
-            startVideoTimer()
-        } else {
-            videoRecBadge.visibility = View.GONE
-            stopVideoTimer()
-            btnCapture.isEnabled = true
-            btnCapture.text = if (captureMode == CaptureMode.VIDEO) "🎬  녹화 시작" else "📷  촬영"
-            btnCapture.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
-            btnCapture.setTextColor(0xFF0B0D10.toInt())
-            setCaptureModeChipsEnabled(true)
-        }
-    }
-
-    private fun setCaptureModeChipsEnabled(enabled: Boolean) {
-        for (i in 0 until chipGroupCaptureMode.childCount) {
-            chipGroupCaptureMode.getChildAt(i).isEnabled = enabled
-        }
-        btnGallery.isEnabled = enabled
-    }
-
-    private fun stopVideoRecording() {
-        val current = recording ?: return
-        btnCapture.isEnabled = false
-        current.stop()
-    }
-
-    private fun startVideoTimer() {
-        videoTimerJob?.cancel()
-        videoTimerJob = lifecycleScope.launch {
-            while (isActive) {
-                val sec = ((SystemClock.elapsedRealtime() - videoRecStartedMs) / 1000L)
-                    .toInt().coerceAtLeast(0)
-                val mmss = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
-                if (sec >= REC_GOAL_SEC) {
-                    videoRecBadge.text = "● REC $mmss / 30초 달성 ✓"
-                    videoRecBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent))
-                } else {
-                    videoRecBadge.text = "● REC $mmss / 30초 권장"
-                    videoRecBadge.setTextColor(REC_COLOR)
-                }
-                delay(250L)
-            }
-        }
-    }
-
-    private fun stopVideoTimer() {
-        videoTimerJob?.cancel()
-        videoTimerJob = null
+        hudVideoLauncher.launch(intent)
     }
 
     private fun capturePhoto() {
@@ -1176,13 +1009,19 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val dl = String.format(Locale.US, "%.1f", result.downloadMbps)
+                val ul = String.format(Locale.US, "%.1f", result.uploadMbps)
                 val lat = String.format(Locale.US, "%.0f", result.latencyMs)
                 val jit = String.format(Locale.US, "%.0f", result.jitterMs)
                 editDownload.setText(dl)
+                if (result.uploadMbps > 0.0) editUpload.setText(ul)
                 editLatency.setText(lat)
                 editJitter.setText(jit)
                 measureProgress.progress = 100
-                measureStatus.text = "완료 · ${dl} Mbps / ${lat} ms / 지터 ${jit} ms"
+                measureStatus.text = if (result.uploadMbps > 0.0) {
+                    "완료 · DL ${dl} · UL ${ul} Mbps / ${lat} ms / 지터 ${jit} ms"
+                } else {
+                    "완료 · DL ${dl} Mbps / ${lat} ms / 지터 ${jit} ms · 업로드 미측정"
+                }
                 toast("속도 측정 완료")
             } catch (c: CancellationException) {
                 throw c
@@ -1221,8 +1060,25 @@ class MainActivity : AppCompatActivity() {
             try {
                 val place = LocationHelper.currentPlace(this@MainActivity)
                 if (place != null) {
-                    editLocation.setText(place.address)
-                    if (!silent) toast("현재 위치를 입력했습니다")
+                    lastFix = place
+                    val match = Spots.nearest(place.latitude, place.longitude)
+                    if (match != null) {
+                        // v0.8.0: GPS 자동 매칭 — 1.5km 안에 지정 스팟이 있으면 제안/자동 적용
+                        if (silent) {
+                            if (editLocation.text.isNullOrBlank()) {
+                                editLocation.setText(match.first.name)
+                                updateSpotSummary()
+                                updateHud()
+                            }
+                        } else {
+                            showNearbySpotDialog(place, match)
+                        }
+                    } else {
+                        editLocation.setText(place.address)
+                        updateSpotSummary()
+                        updateHud()
+                        if (!silent) toast("현재 위치를 입력했습니다")
+                    }
                 } else if (!silent) {
                     toast("위치를 확인하지 못했습니다. 위치 서비스를 켜 주세요")
                 }
@@ -1237,18 +1093,55 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** v0.8.0: 현재 위치가 지정 스팟 1.5km 안이면 원탭으로 스팟 설정 + 방문 체크를 제안합니다. */
+    private fun showNearbySpotDialog(place: LocationHelper.Place, match: Pair<Spot, Double>) {
+        val (spot, dist) = match
+        val distText = Spots.formatDistance(dist)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("📍 지정 스팟 근처예요")
+            .setMessage(
+                "현재 위치가 지정 스팟 '${spot.name}'에서 약 ${distText} 떨어져 있어요.\n\n" +
+                    "• 스팟으로 설정 → HUD에 '${spot.name}' 표시 + 방문 체크\n" +
+                    "• 주소 그대로 → GPS 주소 '${place.address}' 표시"
+            )
+            .setPositiveButton("스팟으로 설정") { _, _ ->
+                editLocation.setText(spot.name)
+                markSpotVisited(spot.name)
+                updateSpotSummary()
+                updateHud()
+                toast("현장 스팟: ${spot.name} (${distText})")
+            }
+            .setNegativeButton("주소 그대로") { _, _ ->
+                editLocation.setText(place.address)
+                updateSpotSummary()
+                updateHud()
+            }
+            .show()
+    }
+
     // ------------------------------------------------------------ HUD data
 
     private fun updateHud() {
-        hudOverlay.data = currentData()
+        val data = currentData()
+        hudOverlay.data = data
+        // v0.8.0: 자동 안정성 라벨 — 측정 전(UNKNOWN)에는 숨겨서 화면을 깔끔하게 유지
+        val st = data.stability
+        if (st == StabilityLevel.UNKNOWN) {
+            textStability.visibility = View.GONE
+        } else {
+            textStability.text = "🛰 ${st.label}"
+            textStability.setTextColor(st.color)
+            textStability.visibility = View.VISIBLE
+        }
     }
 
     private fun currentData(): HudData = HudData(
         badge = network.badge,
-        congestion = congestion,
+        stability = StabilityLevel.from(parseNum(editLatency.text.toString()), parseNum(editJitter.text.toString())),
         style = hudStyle,
         tagline = editTagline.text.toString().ifBlank { DEFAULT_TAGLINE },
         download = cleanValue(editDownload.text.toString()),
+        upload = cleanValue(editUpload.text.toString()),
         latency = cleanValue(editLatency.text.toString()),
         jitter = cleanValue(editJitter.text.toString()),
         location = editLocation.text.toString().ifBlank { "위치 미설정" },
@@ -1386,7 +1279,7 @@ class MainActivity : AppCompatActivity() {
         if (captureMode == CaptureMode.VIDEO) {
             val videoUri = recordedVideoUri
             if (videoUri == null) {
-                toast("먼저 🎬 녹화 시작으로 동영상을 녹화해 주세요")
+                toast("먼저 🎬 동영상 모드에서 HUD 영상 녹화를 해 주세요")
                 return
             }
             val text = buildCaption()
@@ -1428,9 +1321,10 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------ live speed cam (Reels / Shorts)
 
     private fun openLiveGauge() {
+        val st = StabilityLevel.from(parseNum(editLatency.text.toString()), parseNum(editJitter.text.toString()))
         val intent = Intent(this, LiveGaugeActivity::class.java).apply {
             putExtra(LiveGaugeActivity.EXTRA_LOCATION, editLocation.text.toString().trim())
-            putExtra(LiveGaugeActivity.EXTRA_CONGESTION, congestion.label)
+            putExtra(LiveGaugeActivity.EXTRA_STABILITY, if (st == StabilityLevel.UNKNOWN) "" else st.label)
         }
         liveGaugeLauncher.launch(intent)
     }
@@ -1459,6 +1353,14 @@ class MainActivity : AppCompatActivity() {
             val text = String.format(Locale.US, "%.0f", jit)
             editJitter.setText(text)
             parts.add("지터 ${text} ms")
+        }
+        if (data.hasExtra(LiveGaugeActivity.EXTRA_RESULT_UPLOAD)) {
+            val ul = data.getDoubleExtra(LiveGaugeActivity.EXTRA_RESULT_UPLOAD, 0.0)
+            if (ul > 0.0) {
+                val text = String.format(Locale.US, "%.1f", ul)
+                editUpload.setText(text)
+                parts.add("UL ${text} Mbps")
+            }
         }
         if (parts.isEmpty()) return
         measureProgress.progress = 100

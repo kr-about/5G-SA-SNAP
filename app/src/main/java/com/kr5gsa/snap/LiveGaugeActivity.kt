@@ -70,12 +70,17 @@ class LiveGaugeActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_LOCATION = "extra_location"
-        const val EXTRA_CONGESTION = "extra_congestion"
+
+        /** v0.8.0: 수동 혼잡도 대신 자동 판정한 안정성 라벨 (예: 초저지연 안정) */
+        const val EXTRA_STABILITY = "extra_stability"
 
         /** v0.5.1: 종료 시 MainActivity로 돌려주는 측정 결과 키 */
         const val EXTRA_RESULT_DOWNLOAD = "extra_result_download_mbps"
         const val EXTRA_RESULT_LATENCY = "extra_result_latency_ms"
         const val EXTRA_RESULT_JITTER = "extra_result_jitter_ms"
+
+        /** v0.8.0: 업로드 속도(한 번 측정) */
+        const val EXTRA_RESULT_UPLOAD = "extra_result_upload_mbps"
 
         private const val PING_INTERVAL_MS = 3_000L
         private const val STOP_COLOR = 0xFFFF5A3C.toInt()
@@ -93,6 +98,7 @@ class LiveGaugeActivity : AppCompatActivity() {
     private lateinit var speedGraph: SpeedGraphView
     private lateinit var tvLatency: TextView
     private lateinit var tvJitter: TextView
+    private lateinit var tvUpload: TextView
     private lateinit var tvElapsed: TextView
     private lateinit var tvLocation: TextView
     private lateinit var tvCongestion: TextView
@@ -104,6 +110,7 @@ class LiveGaugeActivity : AppCompatActivity() {
     private var recStartedElapsedMs = 0L
     private var downloadJob: Job? = null
     private var pingJob: Job? = null
+    private var uploadJob: Job? = null
     private var clockJob: Job? = null
     private var valueAnimator: ValueAnimator? = null
     private var pulseAnimator: ValueAnimator? = null
@@ -122,6 +129,7 @@ class LiveGaugeActivity : AppCompatActivity() {
     private var resultPeakMbps = 0f
     private var resultLatencyMs: Double? = null
     private var resultJitterMs: Double? = null
+    private var resultUploadMbps: Double? = null
     private var autoStartTriggered = false
 
     // ------------------------------------------------------------ launchers
@@ -173,7 +181,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         applySystemBarInsets()
 
         showLocation(intent.getStringExtra(EXTRA_LOCATION).orEmpty().trim())
-        showCongestion(intent.getStringExtra(EXTRA_CONGESTION).orEmpty().trim())
+        showStability(intent.getStringExtra(EXTRA_STABILITY).orEmpty().trim())
         tvMbps.text = "0"
         tvPeak.text = "PEAK 0 Mbps"
         tvRec.visibility = View.GONE
@@ -229,6 +237,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         }
         downloadJob?.cancel()
         pingJob?.cancel()
+        uploadJob?.cancel()
         clockJob?.cancel()
         valueAnimator?.cancel()
         pulseAnimator?.cancel()
@@ -284,6 +293,7 @@ class LiveGaugeActivity : AppCompatActivity() {
         speedGraph = findViewById(R.id.speedGraph)
         tvLatency = findViewById(R.id.tvLatency)
         tvJitter = findViewById(R.id.tvJitter)
+        tvUpload = findViewById(R.id.tvUpload)
         tvElapsed = findViewById(R.id.tvElapsed)
         tvLocation = findViewById(R.id.tvLocation)
         tvCongestion = findViewById(R.id.tvCongestion)
@@ -307,11 +317,12 @@ class LiveGaugeActivity : AppCompatActivity() {
 
     /** v0.5.1: 측정한 값(피크 다운로드 Mbps · 최신 지연 · 지터)을 MainActivity로 돌려줍니다. */
     private fun applyResultToCaller() {
-        if (resultPeakMbps <= 0f && resultLatencyMs == null && resultJitterMs == null) return
+        if (resultPeakMbps <= 0f && resultLatencyMs == null && resultJitterMs == null && resultUploadMbps == null) return
         val data = Intent().apply {
             if (resultPeakMbps > 0f) putExtra(EXTRA_RESULT_DOWNLOAD, resultPeakMbps.toDouble())
             resultLatencyMs?.let { putExtra(EXTRA_RESULT_LATENCY, it) }
             resultJitterMs?.let { putExtra(EXTRA_RESULT_JITTER, it) }
+            resultUploadMbps?.let { putExtra(EXTRA_RESULT_UPLOAD, it) }
         }
         setResult(RESULT_OK, data)
     }
@@ -353,14 +364,19 @@ class LiveGaugeActivity : AppCompatActivity() {
         }
     }
 
-    private fun showCongestion(label: String) {
+    /** v0.8.0: 수동 선택 대신 지연·지터로 자동 판정한 안정성 라벨을 표시합니다. */
+    private fun showStability(label: String) {
         if (label.isBlank()) {
             tvCongestion.visibility = View.GONE
             return
         }
-        tvCongestion.text = "👥 $label"
-        val level = CongestionLevel.values().firstOrNull { it.label == label }
-        if (level != null) tvCongestion.setTextColor(level.color)
+        val level = StabilityLevel.byLabel(label)
+        if (level == StabilityLevel.UNKNOWN) {
+            tvCongestion.visibility = View.GONE
+            return
+        }
+        tvCongestion.text = "🛰 $label"
+        tvCongestion.setTextColor(level.color)
         tvCongestion.visibility = View.VISIBLE
     }
 
@@ -467,6 +483,8 @@ class LiveGaugeActivity : AppCompatActivity() {
         tvPeak.text = "PEAK 0 Mbps"
         tvLatency.text = "… ms"
         tvJitter.text = "… ms"
+        tvUpload.text = "… Mbps"
+        resultUploadMbps = null
         tvElapsed.text = "00:00"
         btnStartStop.text = "■  측정 중지"
         btnStartStop.backgroundTintList = ColorStateList.valueOf(STOP_COLOR)
@@ -512,6 +530,23 @@ class LiveGaugeActivity : AppCompatActivity() {
                 // 지연시간 샘플을 못 받아도 속도 게이지는 계속 진행
             }
         }
+
+        // v0.8.0: 업로드 속도는 시작 직후 짧게(약 2.2초) 한 번만 측정해 표시합니다(게이지 속도에 영향 최소화).
+        uploadJob = lifecycleScope.launch {
+            try {
+                val mbps = SpeedTester.measureUploadOnce()
+                if (mbps != null && mbps > 0.0) {
+                    resultUploadMbps = mbps
+                    tvUpload.text = formatUpload(mbps)
+                } else {
+                    tvUpload.text = "N/A"
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                tvUpload.text = "N/A"
+            }
+        }
     }
 
     private fun stopGauge() {
@@ -519,8 +554,10 @@ class LiveGaugeActivity : AppCompatActivity() {
         running = false
         downloadJob?.cancel()
         pingJob?.cancel()
+        uploadJob?.cancel()
         downloadJob = null
         pingJob = null
+        uploadJob = null
         valueAnimator?.cancel()
         valueAnimator = null
         stopPulse()
@@ -589,6 +626,9 @@ class LiveGaugeActivity : AppCompatActivity() {
 
     private fun formatMbps(v: Float): String =
         if (v >= 100f) String.format(Locale.US, "%.0f", v) else String.format(Locale.US, "%.1f", v)
+
+    private fun formatUpload(v: Double): String =
+        if (v >= 100.0) String.format(Locale.US, "%.0f Mbps", v) else String.format(Locale.US, "%.1f Mbps", v)
 
     private fun formatMs(v: Double): String =
         if (v >= 100.0) String.format(Locale.US, "%.0f ms", v) else String.format(Locale.US, "%.1f ms", v)

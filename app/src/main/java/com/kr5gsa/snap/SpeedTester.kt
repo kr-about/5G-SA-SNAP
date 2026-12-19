@@ -11,9 +11,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
 import java.util.Collections
 import java.util.Locale
@@ -38,6 +42,11 @@ import kotlin.math.roundToInt
  *    Download Mbps is the MAXIMUM 3-second sliding-window throughput between t = 2.0 s and t = 10.0 s.
  *  - [liveDownload] keeps the same 6-stream pool running until the coroutine is cancelled and emits a
  *    3-second sliding-window throughput sample every 250 ms for the Reels / Shorts live gauge.
+ *
+ *  - Upload (v0.8.0): 4 parallel HTTP/1.1 chunked POST streams to Cloudflare's `__up` endpoint stream
+ *    zero-filled chunks (no big allocations) for 6 s. The first 1.0 s is discarded and Upload Mbps is the
+ *    peak 2-second sliding window. If the endpoint is blocked/unreachable the upload step is skipped
+ *    gracefully (uploadMbps = 0.0) without failing the download / latency result.
  */
 object SpeedTester {
 
@@ -47,7 +56,9 @@ object SpeedTester {
         val jitterMs: Double,          // mean |RTT[i] - RTT[i-1]|
         val minLatencyMs: Double = latencyMs,
         val averageMbps: Double = downloadMbps,
-        val endpointName: String = ""
+        val endpointName: String = "",
+        val uploadMbps: Double = 0.0,           // 0.0 = not measured (blocked / unavailable)
+        val uploadEndpointName: String = ""
     )
 
     data class LiveSample(
@@ -69,6 +80,20 @@ object SpeedTester {
     private const val READ_BUFFER_BYTES = 256 * 1024
     private const val PROBE_TIMEOUT_MS = 2500L
     private const val LIVE_STALL_SEC = 5.0
+
+    // Upload measurement (v0.8.0)
+    private const val UPLOAD_ENDPOINT = "https://speed.cloudflare.com/__up"
+    private const val UPLOAD_ENDPOINT_NAME = "Cloudflare 업로드"
+    private const val UPLOAD_STREAM_COUNT = 4
+    private const val UPLOAD_DURATION_SEC = 6.0
+    private const val UPLOAD_WARMUP_DISCARD_SEC = 1.0
+    private const val UPLOAD_WINDOW_SEC = 2.0
+    private const val UPLOAD_BODY_CHUNK_BYTES = 256 * 1024
+    private const val UPLOAD_MAX_BODY_BYTES = 1_500_000_000L
+    private const val UPLOAD_PROBE_TIMEOUT_MS = 3000L
+    private const val UPLOAD_QUICK_DURATION_SEC = 2.2
+    private const val UPLOAD_QUICK_WARMUP_SEC = 0.5
+    private const val UPLOAD_QUICK_WINDOW_SEC = 1.5
 
     // Verified over HTTPS (HTTP 200, Accept-Ranges: bytes) with curl before release.
     private const val KOREAN_KAIST_ISO =
@@ -131,6 +156,22 @@ object SpeedTester {
             .build()
     }
 
+    /** 업로드용: HTTP/1.1 4개 스트림이 각각 별도 TCP 연결을 쓰고, 큰 본문을 쓸 때의 write 타임아웃을 넉넉히 둡니다. */
+    private val uploadClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val uploadProbeClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .callTimeout(UPLOAD_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     @Volatile
     private var livePingEndpoint: PingEndpoint? = null
 
@@ -162,16 +203,33 @@ object SpeedTester {
         val jitter = if (samples.size > 1) diffSum / (samples.size - 1) else 0.0
 
         // ---- 2) Download: Korean mirrors first (quick reachability probe), 6 streams x 10 s, peak 3 s window
-        onProgress(26, "국내 고속 미러 연결 확인 중…")
+        onProgress(24, "국내 고속 미러 연결 확인 중…")
         val outcome = measureDownloadWithFallback(onProgress)
-        onProgress(100, "측정 완료 · ${outcome.endpointName}")
+
+        // ---- 3) Upload: Cloudflare __up, 4 streams x 6 s. Blocked/unreachable -> gracefully 0.0
+        onProgress(62, "업로드 경로 확인 중…")
+        val uploadOutcome: UploadOutcome? = try {
+            measureUploadWithFallback { pct, msg -> onProgress(pct, msg) }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            null
+        }
+        val doneMsg = if (uploadOutcome != null) {
+            "측정 완료 · ${outcome.endpointName} · ${uploadOutcome.endpointName}"
+        } else {
+            "측정 완료 · ${outcome.endpointName} · 업로드 미측정"
+        }
+        onProgress(100, doneMsg)
         Result(
             downloadMbps = outcome.peakMbps,
             latencyMs = latency,
             jitterMs = jitter,
             minLatencyMs = minLatency,
             averageMbps = outcome.averageMbps,
-            endpointName = outcome.endpointName
+            endpointName = outcome.endpointName,
+            uploadMbps = uploadOutcome?.mbps ?: 0.0,
+            uploadEndpointName = uploadOutcome?.endpointName ?: ""
         )
     }
 
@@ -302,7 +360,7 @@ object SpeedTester {
                 samples.add(Sample(now, state.totalBytes.get()))
                 val elapsed = now.coerceAtMost(DOWNLOAD_DURATION_SEC)
                 val current = slidingWindowMbps(samples, WINDOW_SEC)
-                val pct = (26 + elapsed / DOWNLOAD_DURATION_SEC * 70).toInt().coerceIn(26, 96)
+                val pct = (24 + elapsed / DOWNLOAD_DURATION_SEC * 38).toInt().coerceIn(24, 62)
                 onProgress(
                     pct,
                     "측정 중... ${String.format(Locale.US, "%.1f", elapsed)}초 · 3초 창 ${current.roundToInt()} Mbps · ${endpoint.name}"
@@ -422,35 +480,246 @@ object SpeedTester {
     }
 
     /**
-     * Maximum 3-second sliding-window throughput (Mbps) for window starts at t >= 2.0 s.
-     * Windows whose span is shorter than ~3 s (tail of the run) are ignored.
+     * Maximum sliding-window throughput (Mbps) for window starts at t >= [warmupSec].
+     * Windows whose span is shorter than ~[windowSec] (tail of the run) are ignored.
      */
-    private fun computePeakMbps(samples: List<Sample>): Double {
+    private fun computePeakMbps(
+        samples: List<Sample>,
+        warmupSec: Double = WARMUP_DISCARD_SEC,
+        windowSec: Double = WINDOW_SEC
+    ): Double {
         if (samples.size < 2) return 0.0
         var peak = 0.0
         val n = samples.size
         for (i in 0 until n) {
             val s = samples[i]
-            if (s.t < WARMUP_DISCARD_SEC - 1e-6) continue
-            val target = s.t + WINDOW_SEC
+            if (s.t < warmupSec - 1e-6) continue
+            val target = s.t + windowSec
             var j = i + 1
             while (j < n - 1 && samples[j].t < target) j++
             if (j >= n) break
             val span = samples[j].t - s.t
-            if (span < WINDOW_SEC - SAMPLE_INTERVAL_SEC) continue
+            if (span < windowSec - SAMPLE_INTERVAL_SEC) continue
             val db = samples[j].bytes - s.bytes
             if (db <= 0L) continue
             val rate = db * 8.0 / 1_000_000.0 / span
             if (rate > peak) peak = rate
         }
         if (peak <= 0.0) {
-            // Fallback: steady-state average from 2.0 s to the end.
-            val first = samples.firstOrNull { it.t >= WARMUP_DISCARD_SEC } ?: samples.first()
+            // Fallback: steady-state average from warmupSec to the end.
+            val first = samples.firstOrNull { it.t >= warmupSec } ?: samples.first()
             val last = samples.last()
             val span = last.t - first.t
             if (span > 0.05) peak = (last.bytes - first.bytes) * 8.0 / 1_000_000.0 / span
         }
         return peak.coerceAtLeast(0.0)
+    }
+
+    // ------------------------------------------------------------------ upload
+
+    private class UploadState {
+        val totalBytes = AtomicLong(0L)
+        @Volatile
+        var aborted = false
+    }
+
+    private data class UploadOutcome(val mbps: Double, val endpointName: String)
+
+    /**
+     * Streams [totalBytes] of a shared 256 KB zero buffer to the sink as a chunked body. Nothing is
+     * allocated per request, so a multi-second upload never touches the heap. Each write blocks on the
+     * socket send buffer, so [counter] tracks how fast the bytes really leave the phone.
+     */
+    private class ZeroStreamRequestBody(
+        private val totalBytes: Long,
+        private val counter: AtomicLong,
+        private val state: UploadState
+    ) : RequestBody() {
+        override fun contentType() = "application/octet-stream".toMediaType()
+
+        /** -1 -> Transfer-Encoding: chunked (length is unknown and not needed by the endpoint). */
+        override fun contentLength(): Long = -1L
+
+        override fun isOneShot(): Boolean = true
+
+        override fun writeTo(sink: BufferedSink) {
+            val chunk = ByteArray(UPLOAD_BODY_CHUNK_BYTES)
+            var remaining = totalBytes
+            while (remaining > 0L && !state.aborted) {
+                val n = minOf(chunk.size.toLong(), remaining).toInt()
+                sink.write(chunk, 0, n)
+                counter.addAndGet(n.toLong())
+                remaining -= n
+            }
+            sink.flush()
+        }
+    }
+
+    private suspend fun probeUploadEndpoint(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(UPLOAD_ENDPOINT)
+                .header("User-Agent", MOBILE_CHROME_UA)
+                .header("Cache-Control", "no-cache, no-store")
+                .post(ByteArray(64).toRequestBody("application/octet-stream".toMediaType()))
+                .build()
+            uploadProbeClient.newCall(request).execute().use { resp ->
+                resp.isSuccessful || resp.code == 201 || resp.code == 204
+            }
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    private suspend fun measureUploadWithFallback(
+        onProgress: (Int, String) -> Unit
+    ): UploadOutcome? {
+        if (!probeUploadEndpoint()) return null
+        return try {
+            measureUpload(
+                durationSec = UPLOAD_DURATION_SEC,
+                warmupSec = UPLOAD_WARMUP_DISCARD_SEC,
+                windowSec = UPLOAD_WINDOW_SEC,
+                pctStart = 64,
+                pctEnd = 96,
+                onProgress = onProgress
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun measureUpload(
+        durationSec: Double,
+        warmupSec: Double,
+        windowSec: Double,
+        pctStart: Int,
+        pctEnd: Int,
+        onProgress: (Int, String) -> Unit
+    ): UploadOutcome = coroutineScope {
+        val state = UploadState()
+        val calls: MutableList<Call> = Collections.synchronizedList(ArrayList<Call>())
+        val startNs = System.nanoTime()
+        val samples = ArrayList<Sample>()
+        samples.add(Sample(0.0, 0L))
+
+        val streams = List(UPLOAD_STREAM_COUNT) {
+            async(Dispatchers.IO) {
+                uploadStreamLoop(state, startNs, calls, durationSec)
+            }
+        }
+        val sampler = launch {
+            while (isActive) {
+                delay(SAMPLE_INTERVAL_MS)
+                val now = elapsedSec(startNs)
+                samples.add(Sample(now, state.totalBytes.get()))
+                val elapsed = now.coerceAtMost(durationSec)
+                val current = slidingWindowMbps(samples, windowSec)
+                val pct = (pctStart + elapsed / durationSec * (pctEnd - pctStart)).toInt().coerceIn(pctStart, pctEnd)
+                onProgress(
+                    pct,
+                    "업로드 측정 중... ${String.format(Locale.US, "%.1f", elapsed)}초 · ${windowSec.toInt()}초 창 ${current.roundToInt()} Mbps · $UPLOAD_ENDPOINT_NAME"
+                )
+            }
+        }
+        val killer = launch {
+            delay((durationSec * 1000).toLong())
+            abortUpload(state, calls)
+        }
+        try {
+            streams.awaitAll()
+        } catch (t: Throwable) {
+            abortUpload(state, calls)
+            throw t
+        } finally {
+            killer.cancel()
+            sampler.cancel()
+        }
+        sampler.join()
+
+        val endSec = elapsedSec(startNs).coerceAtMost(durationSec)
+        val finalBytes = state.totalBytes.get()
+        if (finalBytes <= 0L) throw IOException("${UPLOAD_ENDPOINT_NAME}: 전송된 데이터가 없습니다")
+        samples.add(Sample(endSec, finalBytes))
+        val ordered = samples.sortedBy { it.t }
+        val peak = computePeakMbps(ordered, warmupSec, windowSec)
+        if (peak <= 0.0) throw IOException("${UPLOAD_ENDPOINT_NAME}: 업로드 속도를 계산하지 못했습니다")
+        UploadOutcome(mbps = peak, endpointName = UPLOAD_ENDPOINT_NAME)
+    }
+
+    private fun abortUpload(state: UploadState, calls: MutableList<Call>) {
+        state.aborted = true
+        synchronized(calls) {
+            calls.forEach { runCatching { it.cancel() } }
+        }
+    }
+
+    /**
+     * One of the 4 parallel upload streams. Re-issues the chunked POST while time remains (in case the
+     * server closes early). The very first attempt failing before any byte moved is rethrown so the
+     * caller can treat the upload as unavailable.
+     */
+    private fun uploadStreamLoop(
+        state: UploadState,
+        startNs: Long,
+        calls: MutableList<Call>,
+        durationSec: Double
+    ): Long {
+        var attempts = 0
+        while (!state.aborted && elapsedSec(startNs) < durationSec) {
+            attempts++
+            val body = ZeroStreamRequestBody(UPLOAD_MAX_BODY_BYTES, state.totalBytes, state)
+            val request = Request.Builder()
+                .url(UPLOAD_ENDPOINT)
+                .header("User-Agent", MOBILE_CHROME_UA)
+                .header("Accept", "*/*")
+                .header("Cache-Control", "no-cache, no-store")
+                .header("Pragma", "no-cache")
+                .post(body)
+                .build()
+            val call = uploadClient.newCall(request)
+            calls.add(call)
+            try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    resp.body?.bytes()
+                }
+            } catch (e: IOException) {
+                if (state.aborted) break
+                if (elapsedSec(startNs) >= durationSec) break
+                if (attempts == 1 && state.totalBytes.get() == 0L) throw e
+                try {
+                    Thread.sleep(100)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
+        return state.totalBytes.get()
+    }
+
+    /**
+     * Short one-off upload sample for the live gauge: returns Mbps or null when upload cannot be measured.
+     */
+    suspend fun measureUploadOnce(): Double? = withContext(Dispatchers.IO) {
+        if (!probeUploadEndpoint()) return@withContext null
+        try {
+            measureUpload(
+                durationSec = UPLOAD_QUICK_DURATION_SEC,
+                warmupSec = UPLOAD_QUICK_WARMUP_SEC,
+                windowSec = UPLOAD_QUICK_WINDOW_SEC,
+                pctStart = 0,
+                pctEnd = 0,
+                onProgress = { _, _ -> }
+            ).mbps
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     // ------------------------------------------------------------------ live gauge mode

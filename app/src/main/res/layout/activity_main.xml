@@ -12,7 +12,7 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingLeft="16dp"
-        android:paddingTop="14dp"
+        android:paddingTop="12dp"
         android:paddingRight="16dp"
         android:paddingBottom="40dp">
 
@@ -42,7 +42,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="5G SA 텔레메트리 카메라 · 속도·지연·혼잡을 한 장에"
+                    android:text="5G SA 텔레메트리 카메라 · 속도·지연·업로드를 한 장에"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -77,18 +77,11 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- HUD style — placed directly above the preview so a chip tap updates the live HUD right below -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="HUD 스타일" />
-
+        <!-- v0.8.0: 상단 핵심 동선 — [HUD 스타일 칩] → [카메라/사진 미리보기] → [모드·촬영] → [저장·공유] → [측정] -->
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="10dp"
             android:scrollbars="none">
 
             <com.google.android.material.chip.ChipGroup
@@ -140,7 +133,7 @@
             android:id="@+id/previewCard"
             android:layout_width="match_parent"
             android:layout_height="360dp"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="10dp"
             app:cardBackgroundColor="#000000"
             app:cardCornerRadius="24dp"
             app:cardElevation="0dp"
@@ -179,23 +172,6 @@
                     android:text="카메라 권한을 허용하면\n실시간 미리보기가 시작됩니다"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/videoRecBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top|center_horizontal"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_rec_badge"
-                    android:paddingLeft="14dp"
-                    android:paddingTop="7dp"
-                    android:paddingRight="14dp"
-                    android:paddingBottom="7dp"
-                    android:text="● REC 00:00 / 30초 권장"
-                    android:textColor="#FF5A3C"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
             </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -204,7 +180,7 @@
             android:id="@+id/chipGroupCaptureMode"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             app:checkedChip="@id/chipModePhoto"
             app:chipSpacingHorizontal="8dp"
             app:selectionRequired="true"
@@ -263,7 +239,7 @@
             android:id="@+id/btnBackToCamera"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="4dp"
             android:paddingTop="6dp"
             android:paddingBottom="6dp"
             android:text="↺ 실시간 카메라로 돌아가기"
@@ -275,54 +251,185 @@
             android:id="@+id/textVideoModeHint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:lineSpacingExtra="2dp"
-            android:text="🎬 동영상 모드 — 녹화 시작을 누르면 30초+ 카메라 영상이 갤러리(Movies/5G-SA-SNAP)에 자동 저장되고, 유튜브·인스타 버튼으로 바로 공유할 수 있어요."
+            android:text="🎬 동영상 모드 — HUD(5G SA·속도·위치·시각)가 입혀진 9:16 영상이 갤러리(Movies/5G-SA-SNAP)에 저장돼요. 녹화 중 화면을 탭하면 종료됩니다."
             android:textColor="@color/muted"
             android:textSize="12sp"
             android:visibility="gone" />
 
-        <!-- Network detection -->
+        <!-- v0.8.0: 저장·공유를 촬영 버튼 바로 아래로 (스크롤 없이 저장) -->
+        <TextView
+            android:id="@+id/saveHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:lineSpacingExtra="2dp"
+            android:text="💡 촬영·선택한 사진은 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSave"
+                style="@style/Widget.Material3.Button"
+                android:layout_width="0dp"
+                android:layout_height="58dp"
+                android:layout_weight="1"
+                android:text="💾 갤러리에 저장"
+                android:textColor="#0B0D10"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/accent" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnShare"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="54dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="공유하기"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                app:strokeColor="@color/stroke" />
+        </LinearLayout>
+
+        <!-- v0.8.0: 측정 버튼을 상단 동선에 배치 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnMeasure"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="50dp"
+                android:layout_weight="1"
+                android:text="⚡ 측정하기"
+                android:textColor="@color/accent"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:backgroundTint="#182030"
+                app:strokeColor="#2B3342"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveGauge"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="50dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="🎥 라이브 속도캠"
+                android:textColor="@color/accent"
+                android:textSize="14sp"
+                app:strokeColor="@color/stroke" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/measureProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="8dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="#1E2635"
+            android:progressTint="@color/accent" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
-                style="@style/SectionTitle"
+                android:id="@+id/measureStatus"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="네트워크 감지" />
-
-            <TextView
-                android:id="@+id/btnRefreshNetwork"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:padding="8dp"
-                android:text="다시 감지"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="대기"
                 android:textColor="@color/accent"
                 android:textSize="12sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_panel"
-            android:orientation="vertical"
-            android:padding="14dp">
 
             <TextView
-                android:id="@+id/networkStatus"
+                android:id="@+id/textStability"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_badge"
+                android:paddingLeft="12dp"
+                android:paddingTop="5dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="5dp"
+                android:text="초저지연 안정"
+                android:textColor="@color/accent"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- ================= 이하 접었다 펴는 보조 패널 (기본 접힘) ================= -->
+
+        <TextView
+            android:id="@+id/btnToggleNetwork"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="▸ 네트워크 상세 보기"
+            android:textColor="@color/accent"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/panelNetwork"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="감지 중…"
-                android:textColor="@color/text_primary"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/networkStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="감지 중…"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnRefreshNetwork"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:padding="8dp"
+                    android:text="다시 감지"
+                    android:textColor="@color/accent"
+                    android:textSize="12sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/networkDetail"
@@ -335,88 +442,233 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Crowd / congestion level chips -->
         <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="군집도 · 혼잡도" />
-
-        <HorizontalScrollView
+            android:id="@+id/btnToggleMetrics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:scrollbars="none">
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupCongestion"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:checkedChip="@id/chipCongestionQuiet"
-                app:chipSpacingHorizontal="8dp"
-                app:selectionRequired="true"
-                app:singleLine="true"
-                app:singleSelection="true">
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipCongestionQuiet"
-                    style="@style/SnapChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:text="여유" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipCongestionNormal"
-                    style="@style/SnapChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:text="보통" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipCongestionBusy"
-                    style="@style/SnapChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:text="혼잡" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipCongestionVeryBusy"
-                    style="@style/SnapChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:text="초혼잡" />
-            </com.google.android.material.chip.ChipGroup>
-        </HorizontalScrollView>
-
-        <TextView
-            android:id="@+id/textCongestionDesc"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="칩을 누르면 HUD와 캡션에 '군집도: 여유'처럼 바로 표시돼요."
-            android:textColor="@color/muted"
-            android:textSize="12sp" />
-
-        <!-- On-site spots & SNS share -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="현장 스팟 · SNS 공유" />
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="▸ 수치 · 위치 직접 입력 (태그라인)"
+            android:textColor="@color/accent"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <LinearLayout
+            android:id="@+id/panelMetrics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
             android:background="@drawable/bg_panel"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="DOWNLOAD"
+                        android:textColor="@color/muted"
+                        android:textSize="10sp" />
+
+                    <EditText
+                        android:id="@+id/editDownload"
+                        style="@style/SnapInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:inputType="numberDecimal"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="4dp"
+                        android:text="0"
+                        android:textColor="@color/accent"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="UPLOAD"
+                        android:textColor="@color/muted"
+                        android:textSize="10sp" />
+
+                    <EditText
+                        android:id="@+id/editUpload"
+                        style="@style/SnapInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:inputType="numberDecimal"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="4dp"
+                        android:text="0"
+                        android:textColor="@color/accent"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="LATENCY"
+                        android:textColor="@color/muted"
+                        android:textSize="10sp" />
+
+                    <EditText
+                        android:id="@+id/editLatency"
+                        style="@style/SnapInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:inputType="numberDecimal"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="4dp"
+                        android:text="0"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="JITTER"
+                        android:textColor="@color/muted"
+                        android:textSize="10sp" />
+
+                    <EditText
+                        android:id="@+id/editJitter"
+                        style="@style/SnapInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:inputType="numberDecimal"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="4dp"
+                        android:text="0"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="위치 (GPS 자동 · 지정 스팟 자동 매칭)"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/editLocation"
+                    style="@style/SnapInput"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="예) 서울 중랑구 면목로 12"
+                    android:inputType="text" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLocate"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:text="현재 위치"
+                    android:textColor="@color/accent"
+                    android:textSize="13sp"
+                    app:strokeColor="@color/stroke" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/textTimestamp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="촬영 시각  ·  --"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="태그라인"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
+
+            <EditText
+                android:id="@+id/editTagline"
+                style="@style/SnapInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:hint="HUD에 표시할 한 줄 문구"
+                android:inputType="text" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/btnToggleShare"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="▸ 해시태그 · 멘션 · 스팟 · 채널별 팁"
+            android:textColor="@color/accent"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/panelShare"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -576,353 +828,113 @@
                 android:text="갤러리에 저장할 때마다 오늘의 기록이 자동으로 +1 돼요."
                 android:textColor="@color/muted"
                 android:textSize="11sp" />
-        </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShareInsta"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:text="인스타"
-                android:textColor="@color/accent"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                app:backgroundTint="#182030"
-                app:strokeColor="#2B3342"
-                app:strokeWidth="1dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShareBlog"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="블로그"
-                android:textColor="@color/accent"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                app:backgroundTint="#182030"
-                app:strokeColor="#2B3342"
-                app:strokeWidth="1dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShareYoutube"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="유튜브"
-                android:textColor="@color/accent"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                app:backgroundTint="#182030"
-                app:strokeColor="#2B3342"
-                app:strokeWidth="1dp" />
-        </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnCopyTags"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:text="해시태그 복사"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            app:strokeColor="@color/stroke" />
-
-        <TextView
-            android:id="@+id/btnToggleTips"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:text="▾ 채널별 업로드 팁 보기"
-            android:textColor="@color/accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:id="@+id/tipsPanel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_panel"
-            android:orientation="vertical"
-            android:padding="14dp"
-            android:visibility="gone">
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="14dp"
+                android:background="@color/stroke" />
 
             <TextView
-                android:id="@+id/tipsText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:lineSpacingExtra="4dp"
-                android:text="업로드 기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n• 공통 — 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <!-- Tagline -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="태그라인" />
-
-        <EditText
-            android:id="@+id/editTagline"
-            style="@style/SnapInput"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="HUD에 표시할 한 줄 문구"
-            android:inputType="text" />
-
-        <!-- Speed & latency test -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                style="@style/SectionTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="속도 · 지연 측정" />
-
-            <TextView
-                android:id="@+id/measureStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="대기"
-                android:textColor="@color/accent"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnMeasure"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:text="⚡ 측정하기"
-            android:textColor="@color/accent"
-            android:textSize="14sp"
-            app:backgroundTint="#182030"
-            app:strokeColor="#2B3342"
-            app:strokeWidth="1dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnLiveGauge"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="8dp"
-            android:text="🎥 라이브 속도캠 (릴스·쇼츠용)"
-            android:textColor="@color/accent"
-            android:textSize="14sp"
-            app:strokeColor="@color/stroke" />
-
-        <ProgressBar
-            android:id="@+id/measureProgress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="8dp"
-            android:layout_marginTop="10dp"
-            android:indeterminate="false"
-            android:max="100"
-            android:progress="0"
-            android:progressBackgroundTint="#1E2635"
-            android:progressTint="@color/accent" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal">
+                android:layout_marginTop="12dp"
+                android:text="채널별 후기 초안 복사 + 바로 공유 (복사된 캡션은 인스타 300자+ / 블로그 1,000자+ / 유튜브 설명)"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="DOWNLOAD (Mbps)"
-                    android:textColor="@color/muted"
-                    android:textSize="11sp" />
-
-                <EditText
-                    android:id="@+id/editDownload"
-                    style="@style/SnapInput"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:inputType="numberDecimal"
-                    android:text="0"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnShareInsta"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:text="인스타"
                     android:textColor="@color/accent"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#182030"
+                    app:strokeColor="#2B3342"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnShareBlog"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="블로그"
+                    android:textColor="@color/accent"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#182030"
+                    app:strokeColor="#2B3342"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnShareYoutube"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="유튜브"
+                    android:textColor="@color/accent"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#182030"
+                    app:strokeColor="#2B3342"
+                    app:strokeWidth="1dp" />
             </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="LATENCY (ms)"
-                    android:textColor="@color/muted"
-                    android:textSize="11sp" />
-
-                <EditText
-                    android:id="@+id/editLatency"
-                    style="@style/SnapInput"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:inputType="numberDecimal"
-                    android:text="0"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="JITTER (ms)"
-                    android:textColor="@color/muted"
-                    android:textSize="11sp" />
-
-                <EditText
-                    android:id="@+id/editJitter"
-                    style="@style/SnapInput"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:inputType="numberDecimal"
-                    android:text="0"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Location -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="위치 (GPS 자동 입력)" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <EditText
-                android:id="@+id/editLocation"
-                style="@style/SnapInput"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:hint="예) 서울 중랑구 면목로 12"
-                android:inputType="text" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnLocate"
+                android:id="@+id/btnCopyTags"
                 style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="48dp"
-                android:layout_marginStart="8dp"
-                android:text="현재 위치"
+                android:layout_marginTop="8dp"
+                android:text="해시태그 복사"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                app:strokeColor="@color/stroke" />
+
+            <TextView
+                android:id="@+id/btnToggleTips"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:text="▾ 채널별 업로드 팁 보기"
                 android:textColor="@color/accent"
                 android:textSize="13sp"
-                app:strokeColor="@color/stroke" />
-        </LinearLayout>
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/textTimestamp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="촬영 시각  ·  --"
-            android:textColor="@color/muted"
-            android:textSize="12sp" />
+            <LinearLayout
+                android:id="@+id/tipsPanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_panel"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
 
-        <!-- Save & share -->
-        <TextView
-            android:id="@+id/saveHint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:lineSpacingExtra="2dp"
-            android:text="💡 촬영·선택한 사진은 아래 '갤러리에 저장'을 눌러야 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
-            android:textColor="@color/muted"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSave"
-                style="@style/Widget.Material3.Button"
-                android:layout_width="0dp"
-                android:layout_height="58dp"
-                android:layout_weight="1"
-                android:text="💾 갤러리에 저장"
-                android:textColor="#0B0D10"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                app:backgroundTint="@color/accent" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnShare"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="54dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="공유하기"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                app:strokeColor="@color/stroke" />
+                <TextView
+                    android:id="@+id/tipsText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="4dp"
+                    android:text="업로드 기간 12/22(화)~2/28(일)  ·  후기 제출 ~1/15(금)\n\n• 인스타 — 사진 3장 · 300자+ (또는 릴스 30초+) · @kt.corp 태그\n• 블로그 — 직접 찍은 사진 8장 · 1,000자+ (공백 제외)\n• 유튜브 — 현장 영상 30초+ (쇼츠 또는 가로형)\n• 공통 — 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA · 전체 공개 · 광고 표시"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
 
     </LinearLayout>

@@ -56,6 +56,10 @@ class ScreenRecordService : Service() {
         const val ACTION_STOP = "com.kr5gsa.snap.action.STOP_SCREEN_RECORD"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
+        /** v0.8.0: 저장 파일 이름 접두사 (기본 5G-SA-Live, HUD 영상 모드는 5G-SA-HUD) */
+        const val EXTRA_NAME_PREFIX = "extra_name_prefix"
+
+        private const val DEFAULT_NAME_PREFIX = "5G-SA-Live"
 
         private const val CHANNEL_ID = "screen_record"
         private const val NOTIF_ID = 5105
@@ -66,6 +70,10 @@ class ScreenRecordService : Service() {
 
         @Volatile
         private var instance: ScreenRecordService? = null
+
+        /** v0.8.0: 마지막으로 갤러리에 저장된 녹화 영상 URI (같은 프로세스의 HudVideoActivity가 읽습니다). */
+        @Volatile
+        var lastSavedUri: Uri? = null
 
         /** Activity에서 측정 중지를 누르거나 onStop이 호출될 때 녹화를 정리합니다. */
         fun stop(context: Context) {
@@ -92,6 +100,7 @@ class ScreenRecordService : Service() {
     private var outputPath: String? = null
     private var recordingStarted = false
     private var stopping = false
+    private var namePrefix: String = DEFAULT_NAME_PREFIX
 
     // ------------------------------------------------------------ lifecycle
 
@@ -110,6 +119,7 @@ class ScreenRecordService : Service() {
                 }
                 instance = this
                 stopping = false
+                namePrefix = intent.getStringExtra(EXTRA_NAME_PREFIX)?.takeIf { it.isNotBlank() } ?: DEFAULT_NAME_PREFIX
 
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -265,7 +275,7 @@ class ScreenRecordService : Service() {
 
     private fun createOutputUri(): Uri? {
         val resolver = contentResolver
-        val name = "5G-SA-Live-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".mp4"
+        val name = namePrefix + "-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".mp4"
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
             ALBUM_DIR
@@ -392,6 +402,7 @@ class ScreenRecordService : Service() {
                 )
             }
             runCatching { contentResolver.notifyChange(uri, null) }
+            lastSavedUri = uri
         } catch (t: Throwable) {
             Log.e(TAG, "녹화 영상 최종 저장 실패", t)
         }

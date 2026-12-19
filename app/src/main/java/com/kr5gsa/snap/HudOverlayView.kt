@@ -8,6 +8,9 @@ import android.view.View
 /**
  * Live HUD layer drawn on top of the camera preview / selected photo.
  * Uses the same renderer as the exported image (1080x1350 design space), scaled to the view.
+ *
+ * v0.8.0: [videoMode] = true 면 9:16 영상(쇼츠·릴스)용 스토리 HUD([HudRenderer.drawStoryHud])를
+ * 화면 비율에 맞춰 균등 스케일로 그립니다.
  */
 class HudOverlayView @JvmOverloads constructor(
     context: Context,
@@ -21,9 +24,21 @@ class HudOverlayView @JvmOverloads constructor(
             invalidate()
         }
 
+    var videoMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width == 0 || height == 0) return
+        if (videoMode) {
+            HudRenderer.drawStoryHud(canvas, data, width.toFloat(), height.toFloat())
+            return
+        }
         val sx = width / HudRenderer.W.toFloat()
         val sy = height / HudRenderer.H.toFloat()
         canvas.save()

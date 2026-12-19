@@ -20,27 +20,48 @@ enum class HudStyle(val label: String) {
     MINIMAL("미니멀")
 }
 
-/** 현장의 군집도(혼잡도) — 칩 한 번으로 HUD와 캡션에 표시됩니다. */
-enum class CongestionLevel(
-    val chip: String,
+/**
+ * v0.8.0: 수동 혼잡도 칩을 없애고, 측정된 지연(latency)·지터(jitter)에서 자동으로 판정하는
+ * 안정성 라벨입니다. 아직 측정 전이면 UNKNOWN(표시 생략).
+ */
+enum class StabilityLevel(
     val label: String,
     val color: Int,
     val onColor: Int
 ) {
-    QUIET("여유", "군집도: 여유", 0xFFD7FF2E.toInt(), 0xFF101418.toInt()),
-    NORMAL("보통", "군집도: 보통", 0xFFFFD60A.toInt(), 0xFF101418.toInt()),
-    BUSY("혼잡", "군집도: 혼잡", 0xFFFC5200.toInt(), 0xFFFFFFFF.toInt()),
-    VERY_BUSY("초혼잡", "군집도: 초혼잡", 0xFFFF2D55.toInt(), 0xFFFFFFFF.toInt())
+    ULTRA_LOW("초저지연 안정", 0xFFD7FF2E.toInt(), 0xFF101418.toInt()),
+    STABLE("안정 구간", 0xFF3DDCFF.toInt(), 0xFF101418.toInt()),
+    NORMAL("보통 구간", 0xFFFFD60A.toInt(), 0xFF101418.toInt()),
+    LOADED("고부하 구간", 0xFFFC5200.toInt(), 0xFFFFFFFF.toInt()),
+    UNKNOWN("측정 대기", 0xFF8A93A3.toInt(), 0xFFFFFFFF.toInt());
+
+    companion object {
+        /** 측정된 지연·지터(ms)로 안정성을 자동 판정합니다. 지연이 없으면(미측정) UNKNOWN. */
+        fun from(latencyMs: Double?, jitterMs: Double? = null): StabilityLevel {
+            if (latencyMs == null || latencyMs <= 0.0) return UNKNOWN
+            val jitter = jitterMs?.takeIf { it >= 0.0 } ?: 0.0
+            return when {
+                latencyMs <= 20.0 && jitter <= 5.0 -> ULTRA_LOW
+                latencyMs <= 35.0 && jitter <= 12.0 -> STABLE
+                latencyMs <= 70.0 && jitter <= 25.0 -> NORMAL
+                else -> LOADED
+            }
+        }
+
+        fun byLabel(label: String?): StabilityLevel =
+            values().firstOrNull { it != UNKNOWN && it.label == label?.trim() } ?: UNKNOWN
+    }
 }
 
 const val DEFAULT_TAGLINE = "KT 5G SA"
 
 data class HudData(
     val badge: String = "5G SA 단독모드",
-    val congestion: CongestionLevel = CongestionLevel.QUIET,
+    val stability: StabilityLevel = StabilityLevel.UNKNOWN,
     val style: HudStyle = HudStyle.NRC_BOLD,
     val tagline: String = DEFAULT_TAGLINE,
     val download: String = "0",
+    val upload: String = "0",
     val latency: String = "0",
     val jitter: String = "0",
     val location: String = "위치 감지 중",
@@ -91,6 +112,20 @@ object HudRenderer {
             HudStyle.SA_PASS -> drawPass(canvas, d)
             HudStyle.MINIMAL -> drawMinimal(canvas, d)
         }
+        canvas.restore()
+    }
+
+    /**
+     * v0.8.0: 9:16 영상(쇼츠·릴스)용 HUD. 가로 폭을 기준으로 균등 스케일하고, 높이는 화면 비율에 맞춰
+     * 아래쪽(측정값·위치·시각)을 영상 하단에 고정해 그립니다.
+     */
+    fun drawStoryHud(canvas: Canvas, d: HudData, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f) return
+        val k = w / W.toFloat()
+        canvas.save()
+        canvas.clipRect(0f, 0f, w, h)
+        canvas.scale(k, k)
+        drawStory(canvas, d, W.toFloat(), h / k)
         canvas.restore()
     }
 
@@ -179,15 +214,16 @@ object HudRenderer {
         canvas.drawPath(path, p)
     }
 
-    /** Draws the selected congestion level as a bold, colour-coded pill badge. */
-    private fun drawCongestionPill(
+    /** Draws the automatic stability label as a bold, colour-coded pill badge. */
+    private fun drawStabilityPill(
         c: Canvas,
         x: Float,
         top: Float,
-        level: CongestionLevel,
+        level: StabilityLevel,
         fontSize: Float,
         maxWidth: Float = 960f
     ) {
+        if (level == StabilityLevel.UNKNOWN) return
         val textPaint = text(fontSize, level.onColor, 1)
         val padH = fontSize * 0.62f
         val h = fontSize * 1.55f
@@ -195,6 +231,46 @@ object HudRenderer {
         val rect = RectF(x, top, x + w, top + h)
         c.drawRoundRect(rect, h / 2f, h / 2f, fill(level.color))
         centeredFit(c, level.label, x + w / 2f, top + h / 2f, textPaint, w - padH * 1.2f)
+    }
+
+    private class StatPart(val label: String, val value: String)
+
+    /**
+     * Draws a single inline stats row (LABEL value  LABEL value ...) between x0 and x1,
+     * scaling all text down uniformly when the row would overflow.
+     */
+    private fun drawInlineStats(
+        c: Canvas,
+        x0: Float,
+        x1: Float,
+        baseline: Float,
+        parts: List<StatPart>,
+        labelSize: Float,
+        valueSize: Float,
+        labelColor: Int,
+        valueColor: Int,
+        gap: Float
+    ) {
+        if (parts.isEmpty()) return
+        val labelP = text(labelSize, labelColor, 0, 0.08f)
+        val valueP = text(valueSize, valueColor, 1)
+        val inner = 14f
+        var total = 0f
+        for (p in parts) {
+            total += labelP.measureText(p.label) + inner + valueP.measureText(p.value)
+        }
+        total += gap * (parts.size - 1)
+        val maxW = (x1 - x0).coerceAtLeast(1f)
+        val scale = if (total > maxW && total > 0f) maxW / total else 1f
+        labelP.textSize *= scale
+        valueP.textSize *= scale
+        var x = x0
+        for (p in parts) {
+            c.drawText(p.label, x, baseline, labelP)
+            x += labelP.measureText(p.label) + inner * scale
+            c.drawText(p.value, x, baseline, valueP)
+            x += valueP.measureText(p.value) + gap * scale
+        }
     }
 
     // ---------------------------------------------------------------- style: NRC 볼드
@@ -213,8 +289,8 @@ object HudRenderer {
         // tagline
         fitText(c, d.tagline, 60f, 842f, text(46f, 0xF2FFFFFF.toInt()), 960f)
 
-        // 군집도 배지 (여유 / 보통 / 혼잡 / 초혼잡)
-        drawCongestionPill(c, 60f, 870f, d.congestion, 46f, maxWidth = 960f)
+        // 자동 안정성 배지 (측정 전에는 표시하지 않음)
+        drawStabilityPill(c, 60f, 870f, d.stability, 46f, maxWidth = 960f)
 
         // giant download number
         val numPaint = text(214f, VOLT, 3)
@@ -222,21 +298,22 @@ object HudRenderer {
         c.drawText(num, 54f, 1132f, numPaint)
         val numW = numPaint.measureText(num)
         fitText(c, "Mbps", 54f + numW + 20f, 1132f, text(58f, Color.WHITE, 1), 1020f - (54f + numW + 20f))
+        fitText(
+            c, "DOWN", 1020f, 1004f, text(34f, 0xB3FFFFFF.toInt(), 0, 0.14f), 240f, alignRight = true
+        )
 
-        // latency / jitter line
+        // latency / jitter / upload line
         val y = 1196f
-        var x = 60f
-        val labelP = text(34f, 0xB3FFFFFF.toInt(), 0, 0.08f)
-        val valueP = text(46f, Color.WHITE, 1)
-        val lat = "${d.latency.ifBlank { "0" }} ms"
-        val jit = "${d.jitter.ifBlank { "0" }} ms"
-        c.drawText("LATENCY", x, y, labelP)
-        x += labelP.measureText("LATENCY") + 14f
-        c.drawText(lat, x, y, valueP)
-        x += valueP.measureText(lat) + 44f
-        c.drawText("JITTER", x, y, labelP)
-        x += labelP.measureText("JITTER") + 14f
-        c.drawText(jit, x, y, valueP)
+        drawInlineStats(
+            c, 60f, 1020f, y,
+            listOf(
+                StatPart("LATENCY", "${d.latency.ifBlank { "0" }} ms"),
+                StatPart("JITTER", "${d.jitter.ifBlank { "0" }} ms"),
+                StatPart("UPLOAD", "${d.upload.ifBlank { "0" }} Mbps")
+            ),
+            labelSize = 34f, valueSize = 46f,
+            labelColor = 0xB3FFFFFF.toInt(), valueColor = Color.WHITE, gap = 40f
+        )
 
         // divider
         c.drawRect(60f, 1224f, 1020f, 1227f, fill(0x33FFFFFF))
@@ -271,39 +348,44 @@ object HudRenderer {
         val left = 96f
         val right = 984f
 
-        // row 1: badge · 군집도 (scaled together to fit the card width)
+        // row 1: badge · 자동 안정성 (scaled together to fit the card width)
         val badge = d.badge.ifBlank { "5G SA 단독모드" }
-        val congestionText = d.congestion.label
+        val stability = d.stability
         val head = text(42f, ORANGE, 1)
-        val dotP = text(42f, 0xB3FFFFFF.toInt())
-        val chipP = text(40f, d.congestion.color, 1)
-        val gap = 30f
-        val rowW = head.measureText(badge) + gap + dotP.measureText("·") + gap + chipP.measureText(congestionText)
-        val scale = if (rowW > right - left) (right - left) / rowW else 1f
-        head.textSize *= scale
-        dotP.textSize *= scale
-        chipP.textSize *= scale
         var x = left
-        c.drawText(badge, x, 872f, head)
-        x += head.measureText(badge) + gap * scale
-        c.drawText("·", x, 872f, dotP)
-        x += dotP.measureText("·") + gap * scale
-        c.drawText(congestionText, x, 872f, chipP)
+        if (stability == StabilityLevel.UNKNOWN) {
+            fitText(c, badge, left, 872f, head, right - left)
+        } else {
+            val dotP = text(42f, 0xB3FFFFFF.toInt())
+            val chipP = text(40f, stability.color, 1)
+            val gap = 30f
+            val rowW = head.measureText(badge) + gap + dotP.measureText("·") + gap + chipP.measureText(stability.label)
+            val scale = if (rowW > right - left) (right - left) / rowW else 1f
+            head.textSize *= scale
+            dotP.textSize *= scale
+            chipP.textSize *= scale
+            c.drawText(badge, x, 872f, head)
+            x += head.measureText(badge) + gap * scale
+            c.drawText("·", x, 872f, dotP)
+            x += dotP.measureText("·") + gap * scale
+            c.drawText(stability.label, x, 872f, chipP)
+        }
 
         fitText(c, d.tagline, left, 936f, text(42f, 0xE6FFFFFF.toInt()), 888f)
 
-        // three glass metric blocks
+        // four glass metric blocks: DOWNLOAD · UPLOAD · LATENCY · JITTER
         val top = 972f
         val bottom = 1150f
-        val w1 = 372f
-        val w2 = 236f
-        val w3 = 888f - w1 - w2 - 48f
+        val wDl = 264f
+        val wSmall = (888f - wDl - 24f * 3f) / 3f
         val x1 = left
-        val x2 = x1 + w1 + 24f
-        val x3 = x2 + w2 + 24f
-        drawGlassMetric(c, x1, top, x1 + w1, bottom, "DOWNLOAD", d.download.ifBlank { "0" }, "Mbps")
-        drawGlassMetric(c, x2, top, x2 + w2, bottom, "LATENCY", d.latency.ifBlank { "0" }, "ms")
-        drawGlassMetric(c, x3, top, x3 + w3, bottom, "JITTER", d.jitter.ifBlank { "0" }, "ms")
+        val x2 = x1 + wDl + 24f
+        val x3 = x2 + wSmall + 24f
+        val x4 = x3 + wSmall + 24f
+        drawGlassMetric(c, x1, top, x1 + wDl, bottom, "DOWNLOAD", d.download.ifBlank { "0" }, "Mbps")
+        drawGlassMetric(c, x2, top, x2 + wSmall, bottom, "UPLOAD", d.upload.ifBlank { "0" }, "Mbps")
+        drawGlassMetric(c, x3, top, x3 + wSmall, bottom, "LATENCY", d.latency.ifBlank { "0" }, "ms")
+        drawGlassMetric(c, x4, top, x4 + wSmall, bottom, "JITTER", d.jitter.ifBlank { "0" }, "ms")
 
         c.drawRect(left, 1186f, right, 1188.5f, fill(0x40FFFFFF))
 
@@ -326,19 +408,21 @@ object HudRenderer {
         val rect = RectF(l, t, r, b)
         c.drawRoundRect(rect, 28f, 28f, fill(0x26FFFFFF))
         c.drawRoundRect(rect, 28f, 28f, stroke(0x33FFFFFF, 2f))
-        c.drawText(label, l + 24f, t + 48f, text(23f, 0xB3FFFFFF.toInt(), 0, 0.09f))
+        val pad = 18f
+        val labelPaint = text(21f, 0xB3FFFFFF.toInt(), 0, 0.08f)
+        fitText(c, label, l + pad, t + 44f, labelPaint, (r - l) - pad * 2f)
 
         val vp = text(72f, Color.WHITE, 1)
-        val unitP = text(28f, 0xB3FFFFFF.toInt())
-        val avail = (r - l) - 48f
+        val unitP = text(26f, 0xB3FFFFFF.toInt())
+        val avail = (r - l) - pad * 2f
         var size = 72f
-        while (vp.measureText(value) + 8f + unitP.measureText(unit) > avail && size > 30f) {
+        while (vp.measureText(value) + 6f + unitP.measureText(unit) > avail && size > 28f) {
             size -= 4f
             vp.textSize = size
         }
         val baseline = t + 136f
-        c.drawText(value, l + 24f, baseline, vp)
-        c.drawText(unit, l + 24f + vp.measureText(value) + 8f, baseline, unitP)
+        c.drawText(value, l + pad, baseline, vp)
+        c.drawText(unit, l + pad + vp.measureText(value) + 6f, baseline, unitP)
     }
 
     // ---------------------------------------------------------------- style: SA 패스 카드
@@ -375,26 +459,27 @@ object HudRenderer {
         fitText(c, d.timestamp, 1016f, 836f, text(30f, 0x99101418.toInt()), 340f, alignRight = true)
         c.drawRect(64f, 862f, 1016f, 869f, fill(SA_BLUE))
 
-        // 군집도 배지 + tagline
-        drawCongestionPill(c, 64f, 886f, d.congestion, 42f, maxWidth = 952f)
+        // 자동 안정성 배지 + tagline
+        drawStabilityPill(c, 64f, 886f, d.stability, 42f, maxWidth = 952f)
         fitText(c, d.tagline, 64f, 1010f, text(36f, 0xCC101418.toInt()), 952f)
 
         // metrics below the cut
-        val labels = listOf("DOWNLOAD", "LATENCY", "JITTER")
+        val labels = listOf("DOWNLOAD", "UPLOAD", "LATENCY", "JITTER")
         val values = listOf(
             d.download.ifBlank { "0" },
+            d.upload.ifBlank { "0" },
             d.latency.ifBlank { "0" },
             d.jitter.ifBlank { "0" }
         )
-        val units = listOf("Mbps", "ms", "ms")
-        val xs = listOf(64f, 416f, 716f)
-        val widths = listOf(320f, 270f, 300f)
+        val units = listOf("Mbps", "Mbps", "ms", "ms")
+        val xs = listOf(64f, 318f, 544f, 764f)
+        val widths = listOf(236f, 208f, 200f, 252f)
         for (i in labels.indices) {
             c.drawText(labels[i], xs[i], 1104f, text(25f, 0x8C101418.toInt(), 0, 0.1f))
             val vp = text(74f, INK, 1)
             val up = text(30f, 0x99101418.toInt())
             var size = 74f
-            while (vp.measureText(values[i]) + 8f + up.measureText(units[i]) > widths[i] && size > 34f) {
+            while (vp.measureText(values[i]) + 8f + up.measureText(units[i]) > widths[i] && size > 30f) {
                 size -= 4f
                 vp.textSize = size
             }
@@ -421,15 +506,20 @@ object HudRenderer {
         fitText(c, d.badge.ifBlank { "5G SA 단독모드" }, 86f, 104f, text(40f, Color.WHITE, 1, 0.12f), 620f)
 
         fitText(c, d.tagline, 64f, 966f, text(38f, 0xF2FFFFFF.toInt(), 2), 940f)
-        val prefix = "${d.badge.ifBlank { "5G SA 단독모드" }}  ·  "
+        val prefixBase = d.badge.ifBlank { "5G SA 단독모드" }
         val p1 = text(30f, 0xCCFFFFFF.toInt(), 0, 0.18f)
-        val p2 = text(30f, d.congestion.color, 1, 0.18f)
-        val rowW = p1.measureText(prefix) + p2.measureText(d.congestion.label)
-        val scale = if (rowW > 940f) 940f / rowW else 1f
-        p1.textSize *= scale
-        p2.textSize *= scale
-        c.drawText(prefix, 64f, 1024f, p1)
-        c.drawText(d.congestion.label, 64f + p1.measureText(prefix), 1024f, p2)
+        if (d.stability == StabilityLevel.UNKNOWN) {
+            fitText(c, prefixBase, 64f, 1024f, p1, 940f)
+        } else {
+            val prefix = "$prefixBase  ·  "
+            val p2 = text(30f, d.stability.color, 1, 0.18f)
+            val rowW = p1.measureText(prefix) + p2.measureText(d.stability.label)
+            val scale = if (rowW > 940f) 940f / rowW else 1f
+            p1.textSize *= scale
+            p2.textSize *= scale
+            c.drawText(prefix, 64f, 1024f, p1)
+            c.drawText(d.stability.label, 64f + p1.measureText(prefix), 1024f, p2)
+        }
 
         val num = d.download.ifBlank { "0" }
         val numP = text(132f, Color.WHITE, 2)
@@ -437,14 +527,85 @@ object HudRenderer {
         val nw = numP.measureText(num)
         fitText(c, "Mbps", 60f + nw + 16f, 1148f, text(42f, 0xCCFFFFFF.toInt(), 2), 1020f - (60f + nw + 16f))
 
-        c.drawText(
-            "Latency ${d.latency.ifBlank { "0" }} ms   ·   Jitter ${d.jitter.ifBlank { "0" }} ms",
-            64f, 1208f, text(40f, 0xD9FFFFFF.toInt(), 2)
+        fitText(
+            c,
+            "UL ${d.upload.ifBlank { "0" }} Mbps   ·   Latency ${d.latency.ifBlank { "0" }} ms   ·   Jitter ${d.jitter.ifBlank { "0" }} ms",
+            64f, 1208f, text(38f, 0xD9FFFFFF.toInt(), 2), 940f
         )
 
         c.drawRect(64f, 1238f, 560f, 1240f, fill(0x4DFFFFFF))
 
         fitText(c, d.location, 64f, 1288f, text(34f, 0xCCFFFFFF.toInt(), 2), 600f)
         fitText(c, d.timestamp, 1016f, 1288f, text(28f, 0x99FFFFFF.toInt(), 2), 300f, alignRight = true)
+    }
+
+    // ---------------------------------------------------------------- 9:16 story HUD (video mode)
+
+    private fun drawStory(c: Canvas, d: HudData, width: Float, height: Float) {
+        val topP = Paint().apply {
+            shader = LinearGradient(0f, 0f, 0f, 440f, 0xB3000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+        }
+        c.drawRect(0f, 0f, width, 440f, topP)
+        val bottomP = Paint().apply {
+            shader = LinearGradient(0f, height - 660f, 0f, height, 0x00000000, 0xF5000000.toInt(), Shader.TileMode.CLAMP)
+        }
+        c.drawRect(0f, height - 660f, width, height, bottomP)
+
+        // top-left: 5G SA badge pill + stability pill
+        val badgeText = d.badge.ifBlank { "5G SA 단독모드" }
+        val badgePaint = text(46f, Color.BLACK, 1)
+        val pillW = (badgePaint.measureText(badgeText) + 72f).coerceIn(260f, 560f)
+        c.drawRoundRect(RectF(56f, 56f, 56f + pillW, 136f), 40f, 40f, fill(VOLT))
+        centeredFit(c, badgeText, 56f + pillW / 2f, 96f, badgePaint, pillW - 36f)
+
+        if (d.stability != StabilityLevel.UNKNOWN) {
+            val st = d.stability
+            val stPaint = text(38f, st.color, 1)
+            val stMax = (width - 56f - 56f) - pillW - 16f
+            val stW = (stPaint.measureText(st.label) + 56f).coerceAtMost(stMax)
+            if (stW > 120f) {
+                val x = 56f + pillW + 16f
+                val rect = RectF(x, 62f, x + stW, 130f)
+                c.drawRoundRect(rect, 34f, 34f, fill(0x99101418.toInt()))
+                c.drawRoundRect(rect, 34f, 34f, stroke(0x55FFFFFF, 2f))
+                centeredFit(c, st.label, x + stW / 2f, 96f, stPaint, stW - 32f)
+            }
+        }
+
+        val left = 60f
+        val right = width - 60f
+
+        // tagline
+        fitText(c, d.tagline, left, height - 540f, text(44f, 0xF2FFFFFF.toInt()), right - left)
+
+        // giant download number
+        val num = d.download.ifBlank { "0" }
+        val numP = text(190f, VOLT, 3)
+        c.drawText(num, left - 4f, height - 332f, numP)
+        val numW = numP.measureText(num)
+        fitText(
+            c, "Mbps", left + numW + 18f, height - 332f, text(54f, Color.WHITE, 1),
+            (right - (left + numW + 18f)).coerceAtLeast(120f)
+        )
+
+        // latency / jitter / upload row
+        drawInlineStats(
+            c, left, right, height - 232f,
+            listOf(
+                StatPart("LATENCY", "${d.latency.ifBlank { "0" }} ms"),
+                StatPart("JITTER", "${d.jitter.ifBlank { "0" }} ms"),
+                StatPart("UPLOAD", "${d.upload.ifBlank { "0" }} Mbps")
+            ),
+            labelSize = 32f, valueSize = 44f,
+            labelColor = 0xB3FFFFFF.toInt(), valueColor = Color.WHITE, gap = 36f
+        )
+
+        // divider
+        c.drawRect(left, height - 192f, right, height - 189f, fill(0x33FFFFFF))
+
+        // location + timestamp
+        pin(c, left + 18f, height - 134f, 13f, VOLT)
+        fitText(c, d.location, left + 52f, height - 124f, text(42f, Color.WHITE), right - left - 52f)
+        fitText(c, d.timestamp, left + 52f, height - 76f, text(32f, VOLT), right - left - 52f)
     }
 }
