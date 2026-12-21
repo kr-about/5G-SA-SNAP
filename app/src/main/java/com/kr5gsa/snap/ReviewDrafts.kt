@@ -54,11 +54,19 @@ object ReviewDrafts {
             "측정값과 함께 현장 분위기를 사진으로 남겨 두었습니다."
     }
 
-    fun build(channel: MainActivity.ShareChannel?, p: Params): String = when (channel) {
-        MainActivity.ShareChannel.INSTAGRAM -> instagram(p)
-        MainActivity.ShareChannel.BLOG -> blog(p)
-        MainActivity.ShareChannel.YOUTUBE -> youtube(p)
-        null -> generic(p)
+    /** v0.8.1: 어떤 채널·공유 경로로 만들어도 필수 해시태그(#광고 #KT5G네트워크슬라이싱 #KT5G #KTSA)와
+     *  멘션(@kt.corp)이 빠지지 않도록 여기서 한 번 더 보정합니다. */
+    fun build(channel: MainActivity.ShareChannel?, p: Params): String {
+        val safe = p.copy(
+            tags = ShareTags.normalizeHashtags(p.tags),
+            mention = ShareTags.normalizeMention(p.mention)
+        )
+        return when (channel) {
+            MainActivity.ShareChannel.INSTAGRAM -> instagram(safe)
+            MainActivity.ShareChannel.BLOG -> blog(safe)
+            MainActivity.ShareChannel.YOUTUBE -> youtube(safe)
+            null -> generic(safe)
+        }
     }
 
     // ------------------------------------------------------------ 인스타그램 (300자+)
@@ -167,6 +175,7 @@ object ReviewDrafts {
             appendLine()
             appendLine("${p.badge}로 연결된 ${p.location} 현장에서 실제 속도를 그대로 담았습니다. HUD에 다운로드·업로드·지연·위치·시각이 함께 찍혀 있어 숫자로 바로 확인할 수 있어요. 5G SA가 실생활에서 얼마나 빠른지 직접 확인해 보세요 🎬")
             appendLine()
+            if (p.mention.isNotBlank()) appendLine(p.mention)
             append(p.tags)
         }.trim()
     }
@@ -180,7 +189,11 @@ object ReviewDrafts {
             if (p.stability != StabilityLevel.UNKNOWN) appendLine("🛰 ${p.stability.label}")
             appendLine("⚡ 다운로드 ${p.download} Mbps")
             append(ulLine)
-            append("⏱️ 지연 ${p.latency} ms · 지터 ${p.jitter} ms\n")
+            appendLine("⏱️ 지연 ${p.latency} ms · 지터 ${p.jitter} ms")
+            // v0.8.1: 공유하기(범용) 캡션에도 멘션·필수 해시태그를 자동으로 붙입니다.
+            appendLine()
+            if (p.mention.isNotBlank()) appendLine(p.mention)
+            append(p.tags)
         }.trim()
     }
 }

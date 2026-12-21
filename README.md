@@ -1,11 +1,11 @@
-# 5G SA SNAP — 5G SA 텔레메트리 카메라 (v0.7.1)
+# 5G SA SNAP — 5G SA 텔레메트리 카메라 (v0.8.1)
 
 5G SA 네트워크 환경의 속도·지연·혼잡을 프로급 텔레메트리 카메라처럼 한 장의 사진(또는 영상)에 담는 안드로이드 앱입니다. (Kotlin · minSdk 26 · targetSdk 34)
 
 ## 기능
 
 - **스플래시 / 인트로 랜딩 화면 (v0.7.1)**: 앱을 켜면 `#05070B` 다크 스튜디오 배경(라임·KT 레드 글로우) 위에 `5G SA` 신호 엠블럼과 퍼지는 펄스 링, `5G SA SNAP` 타이틀, `LIVE TELEMETRY CAMERA` 서브타이틀, 하단 얇은 로딩 바(`SIGNAL LOCKING...` → `READY`)가 페이드 인으로 나타난 뒤 약 1.3초 후 메인 화면으로 페이드 전환됩니다(`SplashActivity`, 런처 진입점 · `Theme.SaSnap.Splash`로 콜드 스타트 흰 화면 깜빡임 없음).
-- **카메라 + 갤러리**: CameraX 라이브 미리보기(`PreviewView` + `ImageCapture`) 위에 HUD가 실시간으로 겹쳐 보이고, `ActivityResultContracts.GetContent`로 갤러리 사진도 불러올 수 있습니다.
+- **카메라 + 갤러리**: CameraX 라이브 미리보기(`PreviewView` + `ImageCapture`) 위에 HUD가 실시간으로 겹쳐 보이고, `ActivityResultContracts.GetContent`로 갤러리 사진도 불러올 수 있습니다. 촬영·녹화 결과가 있으면 `🔄 다시 찍기` 버튼이 나타나 누르는 즉시 라이브 카메라로 돌아가 다시 찍을 수 있습니다(v0.8.1 — 카메라 재바인딩 포함).
 - **📷 사진 모드 | 🎬 동영상 모드 전환**: 미리보기 바로 아래 칩으로 촬영 모드를 바꿉니다.
   - **동영상 모드**는 CameraX `VideoCapture` + `Recorder`(`camera-video` 1.3.4)로 카메라 MP4를 직접 촬영합니다. `🎬 녹화 시작`을 누르면 갤러리(`Movies/5G-SA-SNAP/5G-SA-SNAP_yyyyMMdd_HHmmss.mp4`)에 `MediaStoreOutputOptions`로 저장하고, 미리보기 위에 `● REC 00:00 / 30초 권장` 배지가 실시간으로 갱신됩니다(30초 달성 시 `30초 달성 ✓` 강조). 마이크(`RECORD_AUDIO`) 권한이 있으면 소리를 함께 녹음하고, 거절하면 무음으로 녹화합니다. `■ 녹화 중지`로 마치면 오늘 영상 카운터가 +1 되고, `유튜브`·`인스타` 버튼이 녹화한 MP4를 `Intent.ACTION_SEND`(`video/mp4`)로 공유합니다.
 - **5G SA(단독모드) vs 5G NSA(범용모드) 구분**: `ConnectivityManager` + `TelephonyManager` + `TelephonyDisplayInfo.overrideNetworkType`으로 판별합니다.
@@ -41,6 +41,8 @@
 
 ## 변경 이력
 
+- **v0.8.1** — 촬영 결과 화면의 큰 `🔄 다시 찍기` 버튼 추가(사진·동영상 모드 공통, 누르면 카메라를 새로 바인딩해 앱 재시작 없이 몇 번이고 연속 재촬영) · `PreviewView`를 `INVISIBLE`로 숨기지 않고 사진을 위에 덮는 방식으로 바꿔 재촬영 시 미리보기 검게 멈추는 원인 제거 · `HudVideoActivity`·`LiveGaugeActivity` 진입 전 카메라 바인딩 해제 + `onResume` 재바인딩으로 동영상 녹화·라이브 속도캠 후에도 미리보기 복구 · 촬영 오류 시 카메라 자동 재바인딩 · 필수 태그(`#광고 #KT5G네트워크슬라이싱 #KT5G #KTSA`)·멘션(`@kt.corp`)을 `ShareTags`로 항상 보정해 공유하기(범용)·인스타·블로그·유튜브 모든 캡션에 자동 포함, 저장값이 비어 있거나 구버전이어도 로드 시 보정·저장, 공유 시 캡션을 클립보드에 자동 복사 + 토스트, 화면에 `🏷 자동 태그 ON` 안내 표시
+- **v0.8.0** — 상단 동선 압축·접기 패널, 자동 안정성 라벨, 업로드(UL) 속도 측정, 동영상 모드 HUD(9:16 스토리) 녹화(`HudVideoActivity`), GPS 스팟 자동 매칭, 채널별 후기 초안(`ReviewDrafts`)
 - **v0.7.1** — 다크 스튜디오 스플래시 / 인트로 화면(`SplashActivity` + `activity_splash.xml`) 추가: `5G SA` 신호 엠블럼·펄스 링·글로우, `5G SA SNAP` 타이틀, `LIVE TELEMETRY CAMERA` 서브타이틀, 하단 로딩 바(`SIGNAL LOCKING...` → `READY`), 약 1.3초 후 메인 화면 페이드 전환. 런처 진입점을 `SplashActivity`로 이동(`MainActivity`는 `exported=false`)하고 `Theme.SaSnap.Splash`(#05070B) 적용. 기본 해시태그 `#광고` 추가(기존 기본값 자동 마이그레이션) 및 블로그 공유 캡션에 체험 후기 문구 자동 첨부
 - **v0.7.0** — 프로급 5G 텔레메트리 카메라 감성 개편: HUD 4종 스타일 오른쪽 위 `5G SA 인증샷` 워터마크 제거, 라이브 속도캠의 KT 해시태그 워터마크·하단 안내 문구 제거(해시태그는 공유 시 클립보드로 계속 자동 복사), 메인 화면 문구를 `현장 스팟 · SNS 공유` / `오늘의 기록` / `주요 스팟 선택` / `라이브 속도캠` / `채널별 업로드 팁`으로 정리, 앱 이름 `5G SA SNAP`, 라이브 속도캠 헤더 `SPEED TELEMETRY` · `PEAK` · `ELAPSED` 표기
 - **v0.6.0** — 실시간 게이지에 전체 화면 라이브 카메라 배경(CameraX `PreviewView`, 후면 카메라, 권한 거절 시 어두운 배경 폴백)과 위·아래 투명 그라데이션 스크림 추가, Mbps 텍스트 그림자·반투명 글래스 통계 알약, 하단 80dp 이퀄라이저형 라이브 파형 그래프로 개편

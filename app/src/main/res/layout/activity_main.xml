@@ -235,17 +235,21 @@
                 app:strokeColor="@color/stroke" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/btnBackToCamera"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:text="↺ 실시간 카메라로 돌아가기"
+        <!-- v0.8.1: 촬영·녹화 결과 화면에서 바로 라이브 카메라로 돌아가는 '다시 찍기' 버튼 -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRetake"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="8dp"
+            android:text="🔄  다시 찍기"
             android:textColor="@color/accent"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:backgroundTint="#182030"
+            app:strokeColor="@color/accent"
+            app:strokeWidth="1dp" />
 
         <TextView
             android:id="@+id/textVideoModeHint"
@@ -300,6 +304,17 @@
                 android:textSize="15sp"
                 app:strokeColor="@color/stroke" />
         </LinearLayout>
+
+        <!-- v0.8.1: 항상 보이는 자동 태그 안내(필수 해시태그·멘션이 캡션에 자동으로 붙음) -->
+        <TextView
+            android:id="@+id/textAutoTags"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:lineSpacingExtra="2dp"
+            android:text="🏷 자동 태그 ON  ·  #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA  ·  @kt.corp"
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
 
         <!-- v0.8.0: 측정 버튼을 상단 동선에 배치 -->
         <LinearLayout

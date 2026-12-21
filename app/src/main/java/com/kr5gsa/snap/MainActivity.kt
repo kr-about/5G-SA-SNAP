@@ -66,10 +66,8 @@ class MainActivity : AppCompatActivity() {
         // 저장 키 이름은 v0.6.0까지 쓰던 값을 그대로 유지합니다(사용자가 저장해 둔 해시태그·멘션이 끊기지 않도록).
         const val KEY_HASHTAGS = "mission_hashtags"
         private const val KEY_MENTION = "mission_mention"
-        const val DEFAULT_HASHTAGS = "#광고 #KT5G네트워크슬라이싱 #KT5G #KTSA"
-        private const val LEGACY_DEFAULT_HASHTAGS = "#KT5G네트워크슬라이싱 #KT5G #KTSA"
+        const val DEFAULT_HASHTAGS = ShareTags.DEFAULT_HASHTAGS
         const val BLOG_DISCLOSURE = "KT로부터 5G 네트워크 슬라이싱 서비스 체험 기회를 제공받아 작성한 후기입니다."
-        private const val DEFAULT_MENTION = "@kt.corp"
         private const val KEY_VISITED_SPOTS = "visited_spots_v1"
         private const val KEY_PHOTO_DATE = "photo_count_date"
         private const val KEY_PHOTO_COUNT = "photo_count"
@@ -77,6 +75,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_VIDEO_COUNT = "video_count"
         private const val INSTA_PHOTO_GOAL = 3
         private const val BLOG_PHOTO_GOAL = 8
+        private const val CAMERA_REBIND_DELAY_MS = 250L
 
         /** 5G SA 현장 스팟 20곳 (전단지 기준) — 좌표는 [Spots]에 정의됩니다 (v0.8.0 GPS 자동 매칭) */
         val SPOTS: List<Spot> = Spots.ALL
@@ -108,7 +107,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var previewHint: TextView
     private lateinit var btnCapture: MaterialButton
     private lateinit var btnGallery: MaterialButton
-    private lateinit var btnBackToCamera: TextView
+    private lateinit var btnRetake: MaterialButton
+    private lateinit var textAutoTags: TextView
     private lateinit var textVideoModeHint: TextView
     private lateinit var chipGroupCaptureMode: ChipGroup
     private lateinit var networkBadge: TextView
@@ -160,9 +160,12 @@ class MainActivity : AppCompatActivity() {
 
     // State
     private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
     private var imageCapture: ImageCapture? = null
     private var photoBitmap: Bitmap? = null
     private var cameraReady = false
+    private var cameraStarting = false
+    private var loadingShareSettings = false
     private var measuring = false
     private var measureJob: Job? = null
     private var locationJob: Job? = null
@@ -182,6 +185,15 @@ class MainActivity : AppCompatActivity() {
     private var network: NetworkMonitor.Snapshot =
         NetworkMonitor.Snapshot("5G SA", "네트워크 감지 중", "잠시만 기다려 주세요.", true, true, true)
     private var timestamp: String = ""
+
+    /**
+     * v0.8.1: HudVideoActivity·LiveGaugeActivity·SNS 공유 시트 등에서 돌아오면 라이브 카메라를 다시 바인딩합니다.
+     * (다른 화면이 카메라를 쓰고 돌아온 뒤 미리보기가 검게 멈추는 문제를 막기 위함)
+     */
+    private val resumeCameraRebind = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        if (hasCameraPermission()) rebindCamera(showHintOnError = false)
+    }
 
     // ------------------------------------------------------------ launchers
 
@@ -211,9 +223,10 @@ class MainActivity : AppCompatActivity() {
             val uriText = result.data?.getStringExtra(HudVideoActivity.EXTRA_RESULT_VIDEO_URI) ?: return@registerForActivityResult
             recordedVideoUri = Uri.parse(uriText)
             incrementVideoCount()
+            updateRetakeUi()
             Toast.makeText(
                 this,
-                "HUD 영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요! '동영상 공유하기'나 유튜브·인스타 버튼으로 공유해 보세요.",
+                "HUD 영상이 갤러리(Movies/5G-SA-SNAP)에 저장됐어요! '🔄 다시 찍기'로 다시 녹화하거나 '동영상 공유하기'로 공유해 보세요.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -265,6 +278,16 @@ class MainActivity : AppCompatActivity() {
         refreshNetwork()
         updatePhotoCounterUi()
         updateSpotButton()
+        updateAutoTagHint()
+        updateRetakeUi()
+        // v0.8.1: 돌아오자마자 1회 다시 바인딩(자식 화면이 완전히 내려간 뒤가 되도록 짧게 늦춤)
+        window.decorView.removeCallbacks(resumeCameraRebind)
+        window.decorView.postDelayed(resumeCameraRebind, CAMERA_REBIND_DELAY_MS)
+    }
+
+    override fun onPause() {
+        window.decorView.removeCallbacks(resumeCameraRebind)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -276,7 +299,8 @@ class MainActivity : AppCompatActivity() {
         locationJob?.cancel()
         saveJob?.cancel()
         window.decorView.removeCallbacks(timestampTicker)
-        cameraProvider?.unbindAll()
+        window.decorView.removeCallbacks(resumeCameraRebind)
+        releaseCamera()
         NetworkMonitor.stop()
         super.onDestroy()
     }
@@ -291,7 +315,8 @@ class MainActivity : AppCompatActivity() {
         previewHint = findViewById(R.id.previewHint)
         btnCapture = findViewById(R.id.btnCapture)
         btnGallery = findViewById(R.id.btnGallery)
-        btnBackToCamera = findViewById(R.id.btnBackToCamera)
+        btnRetake = findViewById(R.id.btnRetake)
+        textAutoTags = findViewById(R.id.textAutoTags)
         textVideoModeHint = findViewById(R.id.textVideoModeHint)
         chipGroupCaptureMode = findViewById(R.id.chipGroupCaptureMode)
         networkBadge = findViewById(R.id.networkBadge)
@@ -377,7 +402,7 @@ class MainActivity : AppCompatActivity() {
         btnGallery.setOnClickListener {
             if (captureMode == CaptureMode.PHOTO) galleryLauncher.launch("image/*")
         }
-        btnBackToCamera.setOnClickListener { backToLiveCamera() }
+        btnRetake.setOnClickListener { backToLiveCamera() }
         btnRefreshNetwork.setOnClickListener {
             refreshNetwork()
             toast("네트워크를 다시 감지했습니다")
@@ -411,8 +436,18 @@ class MainActivity : AppCompatActivity() {
             updateSpotSummary()
             updateHud()
         }
-        editHashtags.doAfterTextChanged { saveShareSettings() }
-        editMention.doAfterTextChanged { saveShareSettings() }
+        editHashtags.doAfterTextChanged {
+            if (!loadingShareSettings) {
+                saveShareSettings()
+                updateAutoTagHint()
+            }
+        }
+        editMention.doAfterTextChanged {
+            if (!loadingShareSettings) {
+                saveShareSettings()
+                updateAutoTagHint()
+            }
+        }
     }
 
     private enum class Section { NETWORK, METRICS, SHARE }
@@ -480,11 +515,12 @@ class MainActivity : AppCompatActivity() {
     private fun showUsageGuide() {
         val message = listOf(
             "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드, 이어서 Cloudflare 업로드 6초 측정. 앞 구간을 버리고 피크 구간 속도를 보여줘요. 지연·지터로 안정성(초저지연 안정 ~ 고부하 구간)은 자동 판정돼요.",
-            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일 칩을 고르면 미리보기에 바로 반영돼요. 촬영 버튼 바로 아래 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요.",
-            "3)  🎬 동영상 모드 — '🎬 HUD 영상 녹화'를 누르면 카운트다운 뒤 HUD(5G SA·속도·위치·시각)가 입혀진 9:16 영상이 녹화되고, 화면을 탭하면 갤러리(Movies/5G-SA-SNAP)에 저장돼요. 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
+            "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일 칩을 고르면 미리보기에 바로 반영돼요. 촬영 후 '🔄 다시 찍기'를 누르면 바로 라이브 카메라로 돌아가 몇 번이고 다시 찍을 수 있고, '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요.",
+            "3)  🎬 동영상 모드 — '🎬 HUD 영상 녹화'를 누르면 카운트다운 뒤 HUD(5G SA·속도·위치·시각)가 입혀진 9:16 영상이 녹화되고, 화면을 탭하면 갤러리(Movies/5G-SA-SNAP)에 저장돼요. 녹화 후에도 '🔄 다시 찍기'로 바로 다시 녹화할 수 있고, 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
             "4)  📍 주요 스팟 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓여요. '현재 위치'를 누르면 GPS로 가까운 지정 스팟(1.5km 이내)을 찾아 원탭으로 설정할 수 있어요.",
             "5)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요.",
-            "6)  ▸ 접힌 패널 — '네트워크 상세' '수치·위치 직접 입력' '해시태그·멘션·스팟·채널별 팁'은 필요할 때만 펼쳐서 써요."
+            "6)  ▸ 접힌 패널 — '네트워크 상세' '수치·위치 직접 입력' '해시태그·멘션·스팟·채널별 팁'은 필요할 때만 펼쳐서 써요.",
+            "7)  🏷 자동 태그 — 필수 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA와 @kt.corp가 저장·공유할 때마다 캡션에 자동으로 붙고 클립보드에도 복사돼요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
@@ -497,14 +533,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadShareSettings() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        // v0.7.1: 예전 기본값 그대로 저장된 해시태그에는 #광고를 자동으로 붙여 마이그레이션합니다.
-        var savedTags = prefs.getString(KEY_HASHTAGS, null)
-        if (savedTags != null && savedTags.trim() == LEGACY_DEFAULT_HASHTAGS) {
-            savedTags = DEFAULT_HASHTAGS
-            prefs.edit().putString(KEY_HASHTAGS, DEFAULT_HASHTAGS).apply()
+        // v0.7.1: 예전 기본값(#광고 없음) → #광고 추가.
+        // v0.8.1: 저장값이 비어 있거나 필수 해시태그·멘션이 빠져 있어도 여기서 바로잡아 저장합니다.
+        val savedTags = prefs.getString(KEY_HASHTAGS, null)
+        val savedMention = prefs.getString(KEY_MENTION, null)
+        val tags = ShareTags.normalizeHashtags(savedTags)
+        val mention = ShareTags.normalizeMention(savedMention)
+        if (savedTags != tags || savedMention != mention) {
+            prefs.edit()
+                .putString(KEY_HASHTAGS, tags)
+                .putString(KEY_MENTION, mention)
+                .apply()
         }
-        editHashtags.setText(savedTags ?: DEFAULT_HASHTAGS)
-        editMention.setText(prefs.getString(KEY_MENTION, DEFAULT_MENTION) ?: DEFAULT_MENTION)
+        loadingShareSettings = true
+        editHashtags.setText(tags)
+        editMention.setText(mention)
+        loadingShareSettings = false
+        updateAutoTagHint()
         tipsText.text = UPLOAD_TIPS
         updateSpotSummary()
         updateSpotButton()
@@ -515,6 +560,14 @@ class MainActivity : AppCompatActivity() {
             .putString(KEY_HASHTAGS, editHashtags.text.toString())
             .putString(KEY_MENTION, editMention.text.toString())
             .apply()
+    }
+
+    /** v0.8.1: 지금 공유 캡션에 자동으로 붙는 필수 해시태그·멘션을 잠금 없이 화면에 보여 줍니다. */
+    private fun updateAutoTagHint() {
+        if (!::textAutoTags.isInitialized || !::editHashtags.isInitialized) return
+        val tags = ShareTags.normalizeHashtags(editHashtags.text.toString())
+        val mention = ShareTags.normalizeMention(editMention.text.toString())
+        textAutoTags.text = "🏷 자동 태그 ON  ·  $tags  ·  $mention"
     }
 
     private fun updateSpotSummary() {
@@ -641,8 +694,8 @@ class MainActivity : AppCompatActivity() {
         val ul = cleanValue(editUpload.text.toString())
         val lat = cleanValue(editLatency.text.toString())
         val jit = cleanValue(editJitter.text.toString())
-        val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
-        val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
+        val tags = ShareTags.normalizeHashtags(editHashtags.text.toString())
+        val mention = ShareTags.normalizeMention(editMention.text.toString())
         return ReviewDrafts.build(
             channel,
             ReviewDrafts.Params(
@@ -663,11 +716,9 @@ class MainActivity : AppCompatActivity() {
     private fun parseNum(raw: String): Double? = raw.trim().toDoubleOrNull()
 
     private fun copyTags() {
-        val tags = editHashtags.text.toString().trim().ifBlank { DEFAULT_HASHTAGS }
-        val mention = editMention.text.toString().trim().ifBlank { DEFAULT_MENTION }
-        val text = if (mention.isNotEmpty()) "$mention\n$tags" else tags
+        val text = ShareTags.captionFooter(editHashtags.text.toString(), editMention.text.toString())
         copyToClipboard("5G SA SNAP 해시태그", text)
-        toast("해시태그를 복사했어요")
+        toast("필수 태그를 복사했어요")
     }
 
     private fun shareToChannel(channel: ShareChannel) {
@@ -680,7 +731,7 @@ class MainActivity : AppCompatActivity() {
             val caption = buildCaption(channel)
             copyToClipboard("5G SA SNAP 캡션", caption)
             launchChannelShare(channel, videoUri, caption, "video/mp4")
-            toast("캡션을 복사했어요 · ${channel.label} 앱으로 동영상을 공유합니다")
+            toast("태그 포함 캡션을 복사했어요 · ${channel.label}에서 붙여넣기 하세요")
             return
         }
         val bitmap = buildOutputBitmap() ?: return
@@ -690,7 +741,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val uri = withContext(Dispatchers.IO) { writeShareFile(bitmap) }
                 launchChannelShare(channel, uri, caption, "image/jpeg")
-                toast("캡션을 복사했어요 · ${channel.label} 앱으로 공유합니다")
+                toast("태그 포함 캡션을 복사했어요 · ${channel.label}에서 붙여넣기 하세요")
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -739,12 +790,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun startCamera() {
         if (!hasCameraPermission()) {
+            cameraReady = false
             previewHint.text = "카메라 권한이 없어 갤러리로만 사진을 고를 수 있습니다"
             previewHint.visibility = View.VISIBLE
             return
         }
+        if (cameraStarting) return
+        cameraStarting = true
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
+            cameraStarting = false
+            if (isFinishing || isDestroyed) return@addListener
             try {
                 val provider = future.get()
                 cameraProvider = provider
@@ -757,18 +813,65 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    /**
+     * v0.8.1: 라이브 카메라(Preview + ImageCapture)를 새로 바인딩합니다.
+     * '🔄 다시 찍기'나 HudVideoActivity·LiveGaugeActivity·SNS 공유를 다녀온 뒤에도
+     * 미리보기가 검게 멈추지 않도록 항상 이 함수로 다시 잡습니다.
+     */
+    private fun rebindCamera(showHintOnError: Boolean = true) {
+        if (!hasCameraPermission()) {
+            cameraReady = false
+            previewHint.text = "카메라 권한이 없어 갤러리로만 사진을 고를 수 있습니다"
+            previewHint.visibility = View.VISIBLE
+            return
+        }
+        val provider = cameraProvider
+        if (provider == null) {
+            startCamera()
+            return
+        }
+        try {
+            bindCameraUseCases(provider)
+        } catch (t: Throwable) {
+            cameraReady = false
+            imageCapture = null
+            previewUseCase = null
+            cameraProvider = null
+            if (showHintOnError) toast("카메라를 다시 시작하지 못했습니다: ${t.message ?: "알 수 없는 오류"}")
+            // 다음 시도에서 ProcessCameraProvider를 새로 받아 다시 잡을 수 있게 합니다.
+            startCamera()
+        }
+    }
+
     /** Binds Preview + ImageCapture — 사진 모드 카메라 (v0.8.0: 동영상은 [HudVideoActivity]가 담당) */
     private fun bindCameraUseCases(provider: ProcessCameraProvider) {
+        // 이 화면이 바인딩한 UseCase만 해제합니다(unbindAll은 다른 화면의 바인딩까지 끊을 수 있음).
+        unbindOwnUseCases(provider)
         val preview = Preview.Builder().build()
         preview.setSurfaceProvider(cameraPreview.surfaceProvider)
-        provider.unbindAll()
         val capture = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             .build()
-        imageCapture = capture
         provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+        previewUseCase = preview
+        imageCapture = capture
         cameraReady = true
+        cameraPreview.visibility = View.VISIBLE
         if (photoBitmap == null) previewHint.visibility = View.GONE
+    }
+
+    private fun unbindOwnUseCases(provider: ProcessCameraProvider) {
+        val cases = listOfNotNull(previewUseCase, imageCapture)
+        if (cases.isNotEmpty()) runCatching { provider.unbind(*cases.toTypedArray()) }
+        previewUseCase = null
+        imageCapture = null
+        cameraReady = false
+    }
+
+    /** v0.8.1: HudVideoActivity·LiveGaugeActivity에 카메라를 넘기기 전에 이 화면 바인딩을 풀어 둡니다. */
+    private fun releaseCamera() {
+        val provider = cameraProvider ?: return
+        unbindOwnUseCases(provider)
     }
 
     private fun switchCaptureMode(mode: CaptureMode) {
@@ -778,17 +881,8 @@ class MainActivity : AppCompatActivity() {
         photoPreview.visibility = View.GONE
         cameraPreview.visibility = View.VISIBLE
         updateCaptureModeUi()
-        val provider = cameraProvider
-        if (provider != null && hasCameraPermission()) {
-            try {
-                bindCameraUseCases(provider)
-            } catch (t: Throwable) {
-                cameraReady = false
-                previewHint.text = "카메라를 전환하지 못했습니다: ${t.message ?: "알 수 없는 오류"}"
-                previewHint.visibility = View.VISIBLE
-            }
-        } else if (hasCameraPermission()) {
-            startCamera()
+        if (hasCameraPermission()) {
+            rebindCamera(showHintOnError = true)
         }
     }
 
@@ -801,14 +895,32 @@ class MainActivity : AppCompatActivity() {
         btnCapture.setTextColor(0xFF0B0D10.toInt())
         btnGallery.visibility = if (isVideo) View.GONE else View.VISIBLE
         textVideoModeHint.visibility = if (isVideo) View.VISIBLE else View.GONE
-        btnBackToCamera.visibility = View.GONE
-        saveHint.text = if (isVideo) {
-            "💡 동영상 모드는 HUD가 입혀진 9:16 영상으로 갤러리(Movies/5G-SA-SNAP)에 저장돼요."
-        } else {
-            "💡 촬영·선택한 사진은 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
-        }
         btnSave.visibility = if (isVideo) View.GONE else View.VISIBLE
         btnShare.text = if (isVideo) "동영상 공유하기" else "공유하기"
+        updateRetakeUi()
+    }
+
+    /** v0.8.1: 촬영·녹화 결과가 있으면 '🔄 다시 찍기' 버튼을 보여 주고 안내 문구를 맞춥니다. */
+    private fun updateRetakeUi() {
+        val resultPhoto = photoBitmap != null
+        val resultVideo = captureMode == CaptureMode.VIDEO && recordedVideoUri != null
+        val show = resultPhoto || resultVideo
+        btnRetake.visibility = if (show) View.VISIBLE else View.GONE
+        if (captureMode == CaptureMode.VIDEO) {
+            btnRetake.text = "🔄  다시 찍기 · 다시 녹화"
+            saveHint.text = if (resultVideo) {
+                "💡 '🔄 다시 찍기'를 누른 뒤 '🎬 HUD 영상 녹화'로 바로 다시 녹화할 수 있어요."
+            } else {
+                "💡 동영상 모드는 HUD가 입혀진 9:16 영상으로 갤러리(Movies/5G-SA-SNAP)에 저장돼요."
+            }
+        } else {
+            btnRetake.text = "🔄  다시 찍기"
+            saveHint.text = if (resultPhoto) {
+                "💡 '🔄 다시 찍기'로 바로 재촬영하거나, '💾 갤러리에 저장'으로 앨범(Pictures/5G-SA-SNAP)에 저장하세요."
+            } else {
+                "💡 촬영·선택한 사진은 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
+            }
+        }
     }
 
     // ------------------------------------------------------------ capture (photo) / record (video)
@@ -840,13 +952,17 @@ class MainActivity : AppCompatActivity() {
                 if (data.stability == StabilityLevel.UNKNOWN) "" else data.stability.label
             )
         }
+        // v0.8.1: HUD 영상 화면이 카메라를 깨끗하게 잡도록 이 화면 바인딩을 먼저 풀어 둡니다.
+        releaseCamera()
         hudVideoLauncher.launch(intent)
     }
 
     private fun capturePhoto() {
         val capture = imageCapture
         if (capture == null || !cameraReady) {
-            toast("카메라가 아직 준비되지 않았습니다. 갤러리에서 사진을 고를 수 있습니다.")
+            // v0.8.1: 카메라가 풀린 상태면 바로 다시 잡아 재촬영이 막히지 않게 합니다.
+            rebindCamera(showHintOnError = false)
+            toast("카메라를 다시 준비하고 있어요. 잠시 후 다시 눌러 주세요")
             return
         }
         btnCapture.isEnabled = false
@@ -865,7 +981,7 @@ class MainActivity : AppCompatActivity() {
                             timestamp = nowStamp()
                             textTimestamp.text = "촬영 시각  ·  $timestamp"
                             showPhoto(bmp)
-                            toast("촬영 완료! 아래 '저장'을 누르면 갤러리에 저장돼요")
+                            toast("촬영 완료! '🔄 다시 찍기'로 재촬영하거나 '갤러리에 저장'을 누르세요")
                         } else {
                             toast("사진을 불러오지 못했습니다")
                         }
@@ -874,7 +990,9 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onError(exception: ImageCaptureException) {
                     btnCapture.isEnabled = true
-                    toast("촬영 실패: ${exception.message ?: "오류"}")
+                    toast("촬영 실패: ${exception.message ?: "오류"} — 카메라를 다시 준비했어요")
+                    // v0.8.1: 실패 후 카메라가 닫힌 상태로 남지 않게 다시 바인딩합니다.
+                    rebindCamera(showHintOnError = false)
                 }
             }
         )
@@ -884,21 +1002,26 @@ class MainActivity : AppCompatActivity() {
         photoBitmap = bitmap
         photoPreview.setImageBitmap(bitmap)
         photoPreview.visibility = View.VISIBLE
-        cameraPreview.visibility = View.INVISIBLE
+        // v0.8.1: cameraPreview를 INVISIBLE로 숨기지 않습니다. PreviewView(SurfaceView)의 표면이
+        // 사라지면 '다시 찍기'로 돌아와도 미리보기가 검게 멈추는 원인이 됐습니다. photoPreview가 위에 덮습니다.
         previewHint.visibility = View.GONE
-        btnBackToCamera.visibility = View.VISIBLE
+        updateRetakeUi()
         updateHud()
     }
 
+    /** v0.8.1: 결과 화면(사진 미리보기·녹화 영상)에서 라이브 카메라로 즉시 복귀해 몇 번이고 다시 찍을 수 있게 합니다. */
     private fun backToLiveCamera() {
         photoBitmap = null
         photoPreview.setImageDrawable(null)
         photoPreview.visibility = View.GONE
+        if (captureMode == CaptureMode.VIDEO) recordedVideoUri = null
         cameraPreview.visibility = View.VISIBLE
-        btnBackToCamera.visibility = View.GONE
-        if (!cameraReady) startCamera()
+        previewHint.visibility = View.GONE
+        // 카메라를 항상 새로 바인딩해(재촬영을 여러 번 해도) 미리보기가 바로 살아나게 합니다.
+        rebindCamera(showHintOnError = false)
         timestamp = nowStamp()
         textTimestamp.text = "촬영 시각  ·  $timestamp"
+        updateRetakeUi()
         updateHud()
     }
 
@@ -1283,6 +1406,9 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             val text = buildCaption()
+            // v0.8.1: 외부 앱이 EXTRA_TEXT를 무시해도 태그가 들어가도록 캡션을 클립보드에 먼저 복사합니다.
+            copyToClipboard("5G SA SNAP 캡션", text)
+            toast("태그 포함 캡션을 복사했어요 · 공유 화면에서 붙여넣기 하세요")
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "video/mp4"
                 putExtra(Intent.EXTRA_STREAM, videoUri)
@@ -1296,10 +1422,13 @@ class MainActivity : AppCompatActivity() {
         }
         val bitmap = buildOutputBitmap() ?: return
         btnShare.isEnabled = false
+        val text = buildCaption()
+        // v0.8.1: 공유하기(범용)에도 멘션·필수 해시태그가 붙은 캡션을 클립보드에 자동으로 복사합니다.
+        copyToClipboard("5G SA SNAP 캡션", text)
+        toast("태그 포함 캡션을 복사했어요 · 공유 화면에서 붙여넣기 하세요")
         lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) { writeShareFile(bitmap) }
-                val text = buildCaption()
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/jpeg"
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -1326,6 +1455,8 @@ class MainActivity : AppCompatActivity() {
             putExtra(LiveGaugeActivity.EXTRA_LOCATION, editLocation.text.toString().trim())
             putExtra(LiveGaugeActivity.EXTRA_STABILITY, if (st == StabilityLevel.UNKNOWN) "" else st.label)
         }
+        // v0.8.1: 라이브 속도캠이 카메라를 잡을 수 있게 이 화면 바인딩을 풀고, 돌아오면 onResume에서 다시 바인딩합니다.
+        releaseCamera()
         liveGaugeLauncher.launch(intent)
     }
 
