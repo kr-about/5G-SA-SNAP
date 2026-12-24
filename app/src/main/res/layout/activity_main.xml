@@ -638,6 +638,18 @@
                     app:strokeColor="@color/stroke" />
             </LinearLayout>
 
+            <!-- v0.8.2: 수치 패널에서도 장소 태그만 바로 고를 수 있는 버튼 -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTagLocationQuick"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="6dp"
+                android:text="🏷 장소 선택 (공식 20곳 + 인기 15곳)"
+                android:textColor="@color/accent"
+                android:textSize="13sp"
+                app:strokeColor="@color/stroke" />
+
             <TextView
                 android:id="@+id/textTimestamp"
                 android:layout_width="match_parent"
@@ -727,13 +739,33 @@
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
+            <!-- v0.8.2: '장소 태그(사진·HUD 표시)'와 '공식 20곳 방문 기록'을 분리 -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="장소 태그는 지금 사진·HUD에 표시할 이름만 바꾸고, 방문 기록은 공식 20곳 완료 수만 따로 관리해요."
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
+
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnPickSpot"
+                android:id="@+id/btnTagLocation"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="8dp"
-                android:text="📍 주요 스팟 선택 (20곳) · 완료 0/20"
+                android:text="🏷 현재 장소 태그 선택 (공식 20곳 + 인기 15곳)"
+                android:textColor="@color/accent"
+                android:textSize="14sp"
+                app:strokeColor="@color/stroke" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSpotChecklist"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:text="✅ 공식 20곳 방문 기록 · 완료 0/20"
                 android:textColor="@color/accent"
                 android:textSize="14sp"
                 app:strokeColor="@color/stroke" />

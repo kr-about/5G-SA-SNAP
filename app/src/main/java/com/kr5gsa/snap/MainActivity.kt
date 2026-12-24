@@ -135,7 +135,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var editHashtags: EditText
     private lateinit var editMention: EditText
     private lateinit var textSpotSummary: TextView
-    private lateinit var btnPickSpot: MaterialButton
+    private lateinit var btnTagLocation: MaterialButton
+    private lateinit var btnTagLocationQuick: MaterialButton
+    private lateinit var btnSpotChecklist: MaterialButton
     private lateinit var btnShareInsta: MaterialButton
     private lateinit var btnShareBlog: MaterialButton
     private lateinit var btnShareYoutube: MaterialButton
@@ -343,7 +345,9 @@ class MainActivity : AppCompatActivity() {
         editHashtags = findViewById(R.id.editHashtags)
         editMention = findViewById(R.id.editMention)
         textSpotSummary = findViewById(R.id.textSpotSummary)
-        btnPickSpot = findViewById(R.id.btnPickSpot)
+        btnTagLocation = findViewById(R.id.btnTagLocation)
+        btnTagLocationQuick = findViewById(R.id.btnTagLocationQuick)
+        btnSpotChecklist = findViewById(R.id.btnSpotChecklist)
         btnShareInsta = findViewById(R.id.btnShareInsta)
         btnShareBlog = findViewById(R.id.btnShareBlog)
         btnShareYoutube = findViewById(R.id.btnShareYoutube)
@@ -413,7 +417,10 @@ class MainActivity : AppCompatActivity() {
         btnShare.setOnClickListener { shareCurrent() }
         btnGuide.setOnClickListener { showUsageGuide() }
 
-        btnPickSpot.setOnClickListener { showSpotPicker() }
+        // v0.8.2: 장소 태그(사진·HUD 표시)와 공식 20곳 방문 기록을 분리
+        btnTagLocation.setOnClickListener { showLocationTagPicker() }
+        btnTagLocationQuick.setOnClickListener { showLocationTagPicker() }
+        btnSpotChecklist.setOnClickListener { showOfficialSpotChecklist() }
         btnShareInsta.setOnClickListener { shareToChannel(ShareChannel.INSTAGRAM) }
         btnShareBlog.setOnClickListener { shareToChannel(ShareChannel.BLOG) }
         btnShareYoutube.setOnClickListener { shareToChannel(ShareChannel.YOUTUBE) }
@@ -517,7 +524,7 @@ class MainActivity : AppCompatActivity() {
             "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드, 이어서 Cloudflare 업로드 6초 측정. 앞 구간을 버리고 피크 구간 속도를 보여줘요. 지연·지터로 안정성(초저지연 안정 ~ 고부하 구간)은 자동 판정돼요.",
             "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일 칩을 고르면 미리보기에 바로 반영돼요. 촬영 후 '🔄 다시 찍기'를 누르면 바로 라이브 카메라로 돌아가 몇 번이고 다시 찍을 수 있고, '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요.",
             "3)  🎬 동영상 모드 — '🎬 HUD 영상 녹화'를 누르면 카운트다운 뒤 HUD(5G SA·속도·위치·시각)가 입혀진 9:16 영상이 녹화되고, 화면을 탭하면 갤러리(Movies/5G-SA-SNAP)에 저장돼요. 녹화 후에도 '🔄 다시 찍기'로 바로 다시 녹화할 수 있고, 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
-            "4)  📍 주요 스팟 선택 — 20곳 체크리스트에서 방문한 곳을 체크하면 버튼에 '완료 X/20'이 쌓여요. '현재 위치'를 누르면 GPS로 가까운 지정 스팟(1.5km 이내)을 찾아 원탭으로 설정할 수 있어요.",
+            "4)  🏷 장소 태그 · ✅ 방문 기록 — '현재 장소 태그 선택'은 지금 사진·HUD에 표시할 이름만 바꿔요(공식 20곳 + 인기 15곳, 방문 기록은 그대로). '공식 20곳 방문 기록' 체크리스트는 방문한 지정 스팟만 기록하고 사진 위치 태그는 바꾸지 않아요. '현재 위치'를 누르면 GPS로 1.5km 안의 가까운 장소를 찾아 원탭으로 태그할 수 있어요.",
             "5)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요.",
             "6)  ▸ 접힌 패널 — '네트워크 상세' '수치·위치 직접 입력' '해시태그·멘션·스팟·채널별 팁'은 필요할 때만 펼쳐서 써요.",
             "7)  🏷 자동 태그 — 필수 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA와 @kt.corp가 저장·공유할 때마다 캡션에 자동으로 붙고 클립보드에도 복사돼요."
@@ -572,83 +579,112 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSpotSummary() {
         val loc = editLocation.text.toString().trim()
-        val near = nearestSpotMatch()
-        val nearText = if (near != null) {
-            "  ·  가까운 지정 스팟: ${near.first.name} (${Spots.formatDistance(near.second)})"
-        } else ""
-        textSpotSummary.text = if (loc.isEmpty()) "현장 스팟  ·  미선택$nearText" else "현장 스팟  ·  $loc$nearText"
+        val visited = visitedSpots()
+        val official = SPOTS.firstOrNull { it.name == loc }
+        val popular = Spots.POPULAR.firstOrNull { it.name == loc }
+        val status = when {
+            loc.isEmpty() -> "미선택"
+            official != null && official.name in visited -> "$loc [공식 · 방문 완료]"
+            official != null -> "$loc [공식 · 미기록]"
+            popular != null -> "$loc [인기]"
+            else -> loc
+        }
+        val fix = lastFix
+        val hints = ArrayList<String>()
+        if (fix != null) {
+            Spots.nearestOfficial(fix.latitude, fix.longitude)?.let {
+                hints.add("가까운 공식 ${it.first.name} (${Spots.formatDistance(it.second)})")
+            }
+            Spots.nearestPopular(fix.latitude, fix.longitude)?.let {
+                hints.add("가까운 인기 ${it.first.name} (${Spots.formatDistance(it.second)})")
+            }
+        }
+        val done = visited.count { it in SPOT_NAMES }
+        val sb = StringBuilder("현장 스팟  ·  $status")
+        if (hints.isNotEmpty()) sb.append("\n· ").append(hints.joinToString("\n· "))
+        sb.append("\n· 공식 20곳 방문 기록  ·  완료 ${done}/20")
+        textSpotSummary.text = sb.toString()
     }
 
-    /** v0.8.0: 마지막 GPS 좌표에서 1.5km 안에 있는 가장 가까운 지정 스팟 */
-    private fun nearestSpotMatch(): Pair<Spot, Double>? {
+    /** v0.8.2: 마지막 GPS 좌표에서 1.5km 안에 있는 가장 가까운 곳 (공식 20곳 + 인기 15곳) */
+    private fun nearestAnyPlaceMatch(): Pair<Spot, Double>? {
         val fix = lastFix ?: return null
-        return Spots.nearest(fix.latitude, fix.longitude)
+        return Spots.nearestAny(fix.latitude, fix.longitude)
+    }
+
+    /** 목록에 보여 줄 라벨. 방문 기록이 있는 공식 스팟에는 ✓ 를 붙여 상태만 알려 줍니다. */
+    private fun placeLabel(spot: Spot, visited: Set<String>): String {
+        val prefix = if (spot.isOfficial) "[공식]" else "[인기]"
+        val mark = if (spot.isOfficial && spot.name in visited) " ✓" else ""
+        return "$prefix ${spot.name}$mark"
     }
 
     /**
-     * 20-spot checklist: checkboxes mark visited spots (완료 X/20 on the button). Checking a spot also
-     * sets it as the current location for the photo label; the neutral button opens the location-only picker.
+     * v0.8.2: 지금 사진·HUD에 표시할 '장소 태그'만 고르는 단일 선택 목록 (공식 20곳 + 인기 15곳).
+     * 여기서 무엇을 골라도 방문 기록(visited_spots_v1)은 바뀌지 않습니다.
      */
-    private fun showSpotPicker() {
+    private fun showLocationTagPicker() {
         val visited = visitedSpots()
-        val names = SPOT_NAMES
-        val checked = BooleanArray(SPOTS.size) { SPOTS[it].name in visited }
-        val working = visited.toMutableSet()
-        var openLocationPicker = false
-        val near = nearestSpotMatch()
-        val nearHint = if (near != null) "\n가까운 지정 스팟: ${near.first.name} (${Spots.formatDistance(near.second)})" else ""
-
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("주요 스팟 체크리스트 (20곳) · 완료 ${visited.count { it in SPOT_NAMES }}/20$nearHint")
-            .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, isChecked ->
-                val spot = SPOTS[which].name
-                if (isChecked) {
-                    working.add(spot)
-                    editLocation.setText(spot)
-                    updateSpotSummary()
-                    updateHud()
-                } else {
-                    working.remove(spot)
-                }
+        val places = Spots.ALL_PLACES
+        val labels = places.map { placeLabel(it, visited) }.toTypedArray()
+        val currentName = editLocation.text.toString().trim()
+        val checked = places.indexOfFirst { it.name == currentName }
+        val near = nearestAnyPlaceMatch()
+        val title = buildString {
+            append("🏷 현재 장소 태그 선택\n공식 20곳 + 인기 15곳 · 방문 기록은 바뀌지 않아요")
+            if (near != null) {
+                append("\n가까운 추천: ${placeLabel(near.first, visited)} (${Spots.formatDistance(near.second)})")
             }
-            .setPositiveButton("저장", null)
-            .setNeutralButton("현재 위치만 지정", null)
-            .setNegativeButton("닫기", null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                openLocationPicker = true
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                applyLocationTag(places[which])
                 dialog.dismiss()
             }
+            .setNegativeButton("닫기", null)
+        if (near != null) {
+            builder.setNeutralButton("가까운 추천 적용") { _, _ -> applyLocationTag(near.first) }
         }
-        dialog.setOnDismissListener {
-            saveVisitedSpots(working)
-            if (openLocationPicker) showLocationOnlyPicker()
-        }
-        dialog.show()
+        builder.show()
     }
 
-    /** 방문 체크 없이 사진에 표시할 현재 장소만 고르는 단일 선택 목록 */
-    private fun showLocationOnlyPicker() {
-        val current = editLocation.text.toString().trim()
-        val names = SPOT_NAMES
-        val checked = names.indexOf(current)
-        val near = nearestSpotMatch()
-        val title = if (near != null) {
-            "현재 위치로 지정할 스팟\n가까운 지정 스팟: ${near.first.name} (${Spots.formatDistance(near.second)})"
-        } else "현재 위치로 지정할 스팟 (20곳)"
-        MaterialAlertDialogBuilder(this)
-            .setTitle(title)
-            .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
-                editLocation.setText(names[which])
-                updateSpotSummary()
-                updateHud()
-                dialog.dismiss()
-                toast("현장 스팟: ${names[which]}")
+    /** 장소 태그만 바꿉니다. 방문 기록(visited_spots_v1)은 건드리지 않습니다. */
+    private fun applyLocationTag(spot: Spot) {
+        val visited = visitedSpots()
+        editLocation.setText(spot.name)
+        updateSpotSummary()
+        updateHud()
+        val msg = if (spot.isOfficial && spot.name in visited) {
+            "장소 태그: ${spot.name} (방문 기록 유지)"
+        } else {
+            "장소 태그: ${spot.name}"
+        }
+        toast(msg)
+    }
+
+    /**
+     * v0.8.2: 공식 20곳 '방문 기록'만 체크하는 다중 선택 목록.
+     * 체크/해제는 visited_spots_v1만 바꾸고 사진·HUD의 현재 장소 태그(editLocation)는 바꾸지 않습니다.
+     */
+    private fun showOfficialSpotChecklist() {
+        val working = visitedSpots().toMutableSet()
+        val checked = BooleanArray(SPOTS.size) { SPOTS[it].name in working }
+        fun titleFor(count: Int) =
+            "✅ 공식 20곳 방문 기록 · 완료 ${count}/20\n(현재 사진 위치 태그는 바뀌지 않아요)"
+        var dialogRef: AlertDialog? = null
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(titleFor(working.count { it in SPOT_NAMES }))
+            .setMultiChoiceItems(SPOT_NAMES.toTypedArray(), checked) { _, which, isChecked ->
+                val spot = SPOT_NAMES[which]
+                if (isChecked) working.add(spot) else working.remove(spot)
+                saveVisitedSpots(working)
+                dialogRef?.setTitle(titleFor(working.count { it in SPOT_NAMES }))
             }
-            .setNegativeButton("닫기", null)
-            .show()
+            .setPositiveButton("닫기", null)
+            .create()
+        dialogRef = dialog
+        dialog.show()
     }
 
     private fun visitedSpots(): MutableSet<String> {
@@ -662,18 +698,12 @@ class MainActivity : AppCompatActivity() {
             .putStringSet(KEY_VISITED_SPOTS, valid)
             .apply()
         updateSpotButton()
-    }
-
-    private fun markSpotVisited(name: String) {
-        if (name !in SPOT_NAMES) return
-        val visited = visitedSpots()
-        visited.add(name)
-        saveVisitedSpots(visited)
+        updateSpotSummary()
     }
 
     private fun updateSpotButton() {
         val done = visitedSpots().count { it in SPOT_NAMES }
-        btnPickSpot.text = "📍 주요 스팟 선택 (20곳) · 완료 ${done}/20"
+        btnSpotChecklist.text = "✅ 공식 20곳 방문 기록 · 완료 ${done}/20"
     }
 
     private fun toggleTips() {
@@ -1184,9 +1214,11 @@ class MainActivity : AppCompatActivity() {
                 val place = LocationHelper.currentPlace(this@MainActivity)
                 if (place != null) {
                     lastFix = place
-                    val match = Spots.nearest(place.latitude, place.longitude)
+                    updateSpotSummary()
+                    // v0.8.2: 공식 20곳 + 인기 15곳 중 가장 가까운 '장소 태그' 후보
+                    val match = Spots.nearestAny(place.latitude, place.longitude)
                     if (match != null) {
-                        // v0.8.0: GPS 자동 매칭 — 1.5km 안에 지정 스팟이 있으면 제안/자동 적용
+                        // v0.8.0: GPS 자동 매칭 — 1.5km 안에 가까운 곳이 있으면 제안/자동 적용 (태그만, 방문 기록은 안 바꿈)
                         if (silent) {
                             if (editLocation.text.isNullOrBlank()) {
                                 editLocation.setText(match.first.name)
@@ -1216,23 +1248,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** v0.8.0: 현재 위치가 지정 스팟 1.5km 안이면 원탭으로 스팟 설정 + 방문 체크를 제안합니다. */
+    /** v0.8.2: 현재 위치 1.5km 안에 공식·인기 장소가 있으면 '장소 태그' 설정만 제안합니다. 방문 기록은 체크리스트에서만 바뀝니다. */
     private fun showNearbySpotDialog(place: LocationHelper.Place, match: Pair<Spot, Double>) {
         val (spot, dist) = match
         val distText = Spots.formatDistance(dist)
+        val kind = if (spot.isOfficial) "지정 스팟" else "인기 장소"
+        val visited = visitedSpots()
+        val recordLine = if (spot.isOfficial && spot.name in visited) "\n(이미 공식 20곳 방문 기록에 체크돼 있어요)" else ""
         MaterialAlertDialogBuilder(this)
-            .setTitle("📍 지정 스팟 근처예요")
+            .setTitle("📍 ${kind} 근처예요")
             .setMessage(
-                "현재 위치가 지정 스팟 '${spot.name}'에서 약 ${distText} 떨어져 있어요.\n\n" +
-                    "• 스팟으로 설정 → HUD에 '${spot.name}' 표시 + 방문 체크\n" +
-                    "• 주소 그대로 → GPS 주소 '${place.address}' 표시"
+                "현재 위치가 ${kind} '${spot.name}'에서 약 ${distText} 떨어져 있어요.$recordLine\n\n" +
+                    "• 장소 태그로 설정 → HUD에 '${spot.name}' 표시 (방문 기록은 그대로)\n" +
+                    "• 주소 그대로 → GPS 주소 '${place.address}' 표시\n\n" +
+                    "공식 20곳 방문 기록은 '✅ 공식 20곳 방문 기록' 버튼에서 따로 체크해요."
             )
-            .setPositiveButton("스팟으로 설정") { _, _ ->
-                editLocation.setText(spot.name)
-                markSpotVisited(spot.name)
-                updateSpotSummary()
-                updateHud()
-                toast("현장 스팟: ${spot.name} (${distText})")
+            .setPositiveButton("장소 태그로 설정") { _, _ ->
+                applyLocationTag(spot)
             }
             .setNegativeButton("주소 그대로") { _, _ ->
                 editLocation.setText(place.address)
