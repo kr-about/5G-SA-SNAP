@@ -11,8 +11,8 @@ android {
         applicationId = "com.kr5gsa.snap"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "0.9.0"
+        versionCode = 15
+        versionName = "1.0.0"
     }
 
     buildTypes {
