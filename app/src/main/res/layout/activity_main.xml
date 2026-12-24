@@ -1,11 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- v0.9.0: 루트를 세로 LinearLayout 으로 바꿔 [카메라 ScrollView | 스팟 맵] 위에 하단 2탭 바를 고정합니다 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
-    android:fillViewport="true"
-    android:scrollbars="none">
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <!-- 탭 1: 카메라 화면 (기존 스크롤 내용 그대로) -->
+        <ScrollView
+            android:id="@+id/cameraScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg"
+            android:fillViewport="true"
+            android:scrollbars="none">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -606,7 +621,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="위치 (GPS 자동 · 지정 스팟 자동 매칭)"
+                android:text="위치 (GPS 자동 · 지정 스팟 자동 매칭 · 호텔·장소명 직접 입력)"
                 android:textColor="@color/muted"
                 android:textSize="11sp" />
 
@@ -623,7 +638,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:hint="예) 서울 중랑구 면목로 12"
+                    android:hint="예) 서울 중랑구 면목로 12 / 르메르디앙 서울 명동"
                     android:inputType="text" />
 
                 <com.google.android.material.button.MaterialButton
@@ -638,17 +653,39 @@
                     app:strokeColor="@color/stroke" />
             </LinearLayout>
 
-            <!-- v0.8.2: 수치 패널에서도 장소 태그만 바로 고를 수 있는 버튼 -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnTagLocationQuick"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+            <!-- v0.8.2: 수치 패널에서도 장소 태그만 바로 고를 수 있는 버튼 / v0.9.0: 직접 적은 이름을 내 장소로 저장 -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="🏷 장소 선택 (공식 20곳 + 인기 15곳)"
-                android:textColor="@color/accent"
-                android:textSize="13sp"
-                app:strokeColor="@color/stroke" />
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnTagLocationQuick"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:text="🏷 장소 선택"
+                    android:textColor="@color/accent"
+                    android:textSize="13sp"
+                    app:strokeColor="@color/stroke" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSavePlaceName"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:text="💾 이름 저장"
+                    android:textColor="@color/accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#182030"
+                    app:strokeColor="#2B3342"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/textTimestamp"
@@ -744,7 +781,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="장소 태그는 지금 사진·HUD에 표시할 이름만 바꾸고, 방문 기록은 공식 20곳 완료 수만 따로 관리해요."
+                android:text="장소 태그는 지금 사진·HUD에 표시할 이름만 바꾸고 방문 기록은 따로 관리해요. 요약줄을 탭하면 지금 이름을 호텔·장소명으로 저장할 수 있어요."
                 android:textColor="@color/muted"
                 android:textSize="11sp" />
 
@@ -759,16 +796,38 @@
                 android:textSize="14sp"
                 app:strokeColor="@color/stroke" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSpotChecklist"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="✅ 공식 20곳 방문 기록 · 완료 0/20"
-                android:textColor="@color/accent"
-                android:textSize="14sp"
-                app:strokeColor="@color/stroke" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSpotChecklist"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="✅ 공식 20곳 방문 기록 · 완료 0/20"
+                    android:textColor="@color/accent"
+                    android:textSize="14sp"
+                    app:strokeColor="@color/stroke" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLogVisit"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="6dp"
+                    android:text="➕ +1 방문"
+                    android:textColor="@color/accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#182030"
+                    app:strokeColor="#2B3342"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
 
             <View
                 android:layout_width="match_parent"
@@ -985,4 +1044,51 @@
         </LinearLayout>
 
     </LinearLayout>
-</ScrollView>
+        </ScrollView>
+
+        <!-- 탭 2: 스팟 맵 (osmdroid · OpenStreetMap) -->
+        <include
+            android:id="@+id/spotMapContainer"
+            layout="@layout/view_spot_map"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- v0.9.0: 하단 2탭 내비게이션 — 탭을 바꿔도 카메라·측정값·태그 상태는 그대로 유지됩니다 -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/stroke" />
+
+    <LinearLayout
+        android:id="@+id/bottomTabBar"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="#0E1219"
+        android:orientation="horizontal"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp">
+
+        <TextView
+            android:id="@+id/bottomTabCamera"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="📷 카메라"
+            android:textColor="@color/accent"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/bottomTabMap"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="🗺 스팟 맵"
+            android:textColor="@color/muted"
+            android:textSize="14sp" />
+    </LinearLayout>
+</LinearLayout>

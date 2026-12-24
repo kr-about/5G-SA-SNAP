@@ -11,8 +11,8 @@ android {
         applicationId = "com.kr5gsa.snap"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.8.2"
+        versionCode = 14
+        versionName = "0.9.0"
     }
 
     buildTypes {
@@ -44,6 +44,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // v0.9.0: 스팟 맵 (OpenStreetMap · API 키 불필요)
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
 
     val camerax = "1.3.4"
     implementation("androidx.camera:camera-core:$camerax")

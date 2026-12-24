@@ -12,6 +12,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.Typeface
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -19,9 +20,15 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.text.InputType
 import android.util.Log
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -68,7 +75,6 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_MENTION = "mission_mention"
         const val DEFAULT_HASHTAGS = ShareTags.DEFAULT_HASHTAGS
         const val BLOG_DISCLOSURE = "KT로부터 5G 네트워크 슬라이싱 서비스 체험 기회를 제공받아 작성한 후기입니다."
-        private const val KEY_VISITED_SPOTS = "visited_spots_v1"
         private const val KEY_PHOTO_DATE = "photo_count_date"
         private const val KEY_PHOTO_COUNT = "photo_count"
         private const val KEY_VIDEO_DATE = "video_count_date"
@@ -159,6 +165,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelMetrics: View
     private lateinit var btnToggleShare: TextView
     private lateinit var panelShare: View
+    // v0.9.0: 하단 탭 · 스팟 맵 · 내 장소/방문 기록 저장소
+    private lateinit var cameraScroll: ScrollView
+    private lateinit var spotMapContainer: View
+    private lateinit var bottomTabCamera: TextView
+    private lateinit var bottomTabMap: TextView
+    private lateinit var btnSavePlaceName: MaterialButton
+    private lateinit var btnLogVisit: MaterialButton
+    private lateinit var spotStore: SpotStore
+    private lateinit var spotMapController: SpotMapController
+    private var activeTab: BottomTab = BottomTab.CAMERA
+
+    private enum class BottomTab { CAMERA, MAP }
 
     // State
     private var cameraProvider: ProcessCameraProvider? = null
@@ -256,11 +274,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v0.9.0: MapView 인플레이트 전에 osmdroid User-Agent·타일 캐시 경로를 먼저 잡습니다.
+        SpotMapController.configureOsmdroid(this)
         setContentView(R.layout.activity_main)
         bindViews()
+        spotStore = SpotStore(this)
+        setupSpotMap()
         setupPreviewSize()
         setupChips()
         setupListeners()
+        setupBottomTabs()
         loadShareSettings()
         updatePhotoCounterUi()
 
@@ -282,6 +305,7 @@ class MainActivity : AppCompatActivity() {
         updateSpotButton()
         updateAutoTagHint()
         updateRetakeUi()
+        if (::spotMapController.isInitialized) spotMapController.onResume()
         // v0.8.1: 돌아오자마자 1회 다시 바인딩(자식 화면이 완전히 내려간 뒤가 되도록 짧게 늦춤)
         window.decorView.removeCallbacks(resumeCameraRebind)
         window.decorView.postDelayed(resumeCameraRebind, CAMERA_REBIND_DELAY_MS)
@@ -289,6 +313,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         window.decorView.removeCallbacks(resumeCameraRebind)
+        if (::spotMapController.isInitialized) spotMapController.onPause()
         super.onPause()
     }
 
@@ -302,6 +327,7 @@ class MainActivity : AppCompatActivity() {
         saveJob?.cancel()
         window.decorView.removeCallbacks(timestampTicker)
         window.decorView.removeCallbacks(resumeCameraRebind)
+        if (::spotMapController.isInitialized) spotMapController.onDestroy()
         releaseCamera()
         NetworkMonitor.stop()
         super.onDestroy()
@@ -368,6 +394,79 @@ class MainActivity : AppCompatActivity() {
         panelMetrics = findViewById(R.id.panelMetrics)
         btnToggleShare = findViewById(R.id.btnToggleShare)
         panelShare = findViewById(R.id.panelShare)
+        cameraScroll = findViewById(R.id.cameraScroll)
+        spotMapContainer = findViewById(R.id.spotMapContainer)
+        bottomTabCamera = findViewById(R.id.bottomTabCamera)
+        bottomTabMap = findViewById(R.id.bottomTabMap)
+        btnSavePlaceName = findViewById(R.id.btnSavePlaceName)
+        btnLogVisit = findViewById(R.id.btnLogVisit)
+    }
+
+    /** v0.9.0: 하단 '🗺 스팟 맵' 탭 컨트롤러 (osmdroid) */
+    private fun setupSpotMap() {
+        spotMapController = SpotMapController(
+            activity = this,
+            root = spotMapContainer,
+            store = spotStore,
+            officialNames = SPOT_NAMES,
+            currentFix = { lastFix },
+            onPickTag = { name ->
+                applyLocationTag(name)
+                selectTab(BottomTab.CAMERA)
+            },
+            onAddCurrentPlace = {
+                openCustomPlaceDialog(prefill = null) { name -> spotMapController.focusPlace(name) }
+            },
+            onRequestLocation = { onMapZoomMeRequested() },
+            onDataChanged = {
+                updateSpotButton()
+                updateSpotSummary()
+            }
+        )
+    }
+
+    private fun setupBottomTabs() {
+        bottomTabCamera.setOnClickListener { selectTab(BottomTab.CAMERA) }
+        bottomTabMap.setOnClickListener { selectTab(BottomTab.MAP) }
+        selectTab(BottomTab.CAMERA)
+    }
+
+    /** 탭 전환 — ScrollView/지도 컨테이너의 표시만 바꿔 카메라·측정값·태그 상태는 그대로 유지합니다. */
+    private fun selectTab(tab: BottomTab) {
+        activeTab = tab
+        cameraScroll.visibility = if (tab == BottomTab.CAMERA) View.VISIBLE else View.GONE
+        spotMapContainer.visibility = if (tab == BottomTab.MAP) View.VISIBLE else View.GONE
+        styleBottomTab(bottomTabCamera, tab == BottomTab.CAMERA)
+        styleBottomTab(bottomTabMap, tab == BottomTab.MAP)
+        if (!::spotMapController.isInitialized) return
+        if (tab == BottomTab.MAP) {
+            spotMapController.onShown()
+        } else {
+            spotMapController.onHidden()
+            // 다른 화면/탭에 다녀와도 미리보기가 검게 멈추지 않게 다시 바인딩합니다.
+            window.decorView.removeCallbacks(resumeCameraRebind)
+            window.decorView.postDelayed(resumeCameraRebind, CAMERA_REBIND_DELAY_MS)
+        }
+    }
+
+    private fun styleBottomTab(view: TextView, selected: Boolean) {
+        view.setTextColor(ContextCompat.getColor(this, if (selected) R.color.accent else R.color.muted))
+        view.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    /** 스팟 맵의 '📍 내 위치' — 좌표가 없으면 위치를 조회하고, 도착하면 onFixUpdated 가 지도 중심을 옮깁니다. */
+    private fun onMapZoomMeRequested() {
+        if (!LocationHelper.hasPermission(this)) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+            return
+        }
+        toast("현재 위치를 확인하고 있어요…")
+        fetchLocation(silent = true, autoFillTag = false)
     }
 
     /** Makes the preview card exactly 4:5 (same aspect as the exported 1080x1350 image). */
@@ -428,6 +527,12 @@ class MainActivity : AppCompatActivity() {
         btnToggleTips.setOnClickListener { toggleTips() }
         btnResetPhotoCount.setOnClickListener { confirmResetPhotoCount() }
         btnLiveGauge.setOnClickListener { openLiveGauge() }
+        // v0.9.0: 직접 적은 장소명 저장 · 현재 장소 +1 방문 · 요약줄 탭으로 이름 저장
+        btnSavePlaceName.setOnClickListener { saveCurrentLocationName() }
+        btnLogVisit.setOnClickListener { logVisitForCurrentLocation() }
+        textSpotSummary.setOnClickListener {
+            openCustomPlaceDialog(prefill = editLocation.text.toString().trim().ifEmpty { null })
+        }
 
         // v0.8.0: 접었다 펴는 보조 패널 토글
         btnToggleNetwork.setOnClickListener { toggleSection(Section.NETWORK) }
@@ -503,8 +608,8 @@ class MainActivity : AppCompatActivity() {
         // Capture TelephonyDisplayInfo.overrideNetworkType so 5G NSA/SA is detected on API 30+.
         NetworkMonitor.start(this) { runOnUiThread { refreshNetwork() } }
         startCamera()
-        if (LocationHelper.hasPermission(this) && editLocation.text.isNullOrBlank()) {
-            fetchLocation(silent = true)
+        if (LocationHelper.hasPermission(this) && (editLocation.text.isNullOrBlank() || activeTab == BottomTab.MAP)) {
+            fetchLocation(silent = true, autoFillTag = editLocation.text.isNullOrBlank())
         }
         window.decorView.post { maybeShowGuideOnFirstLaunch() }
     }
@@ -524,10 +629,12 @@ class MainActivity : AppCompatActivity() {
             "1)  ⚡ 측정하기 — 핑 10회 keep-alive + 국내 미러(KAIST·카카오) 우선 6개 스트림 10초 다운로드, 이어서 Cloudflare 업로드 6초 측정. 앞 구간을 버리고 피크 구간 속도를 보여줘요. 지연·지터로 안정성(초저지연 안정 ~ 고부하 구간)은 자동 판정돼요.",
             "2)  📷 사진 모드 — 촬영·갤러리로 사진을 고르고 HUD 스타일 칩을 고르면 미리보기에 바로 반영돼요. 촬영 후 '🔄 다시 찍기'를 누르면 바로 라이브 카메라로 돌아가 몇 번이고 다시 찍을 수 있고, '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요.",
             "3)  🎬 동영상 모드 — '🎬 HUD 영상 녹화'를 누르면 카운트다운 뒤 HUD(5G SA·속도·위치·시각)가 입혀진 9:16 영상이 녹화되고, 화면을 탭하면 갤러리(Movies/5G-SA-SNAP)에 저장돼요. 녹화 후에도 '🔄 다시 찍기'로 바로 다시 녹화할 수 있고, 유튜브·인스타 버튼으로 바로 공유할 수 있어요.",
-            "4)  🏷 장소 태그 · ✅ 방문 기록 — '현재 장소 태그 선택'은 지금 사진·HUD에 표시할 이름만 바꿔요(공식 20곳 + 인기 15곳, 방문 기록은 그대로). '공식 20곳 방문 기록' 체크리스트는 방문한 지정 스팟만 기록하고 사진 위치 태그는 바꾸지 않아요. '현재 위치'를 누르면 GPS로 1.5km 안의 가까운 장소를 찾아 원탭으로 태그할 수 있어요.",
-            "5)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요.",
-            "6)  ▸ 접힌 패널 — '네트워크 상세' '수치·위치 직접 입력' '해시태그·멘션·스팟·채널별 팁'은 필요할 때만 펼쳐서 써요.",
-            "7)  🏷 자동 태그 — 필수 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA와 @kt.corp가 저장·공유할 때마다 캡션에 자동으로 붙고 클립보드에도 복사돼요."
+            "4)  🏷 장소 태그 · ✏️ 직접 입력 — '현재 장소 태그 선택'은 지금 사진·HUD에 표시할 이름만 바꿔요(공식 20곳 + 인기 15곳 + 내 장소). 호텔·건물 이름은 '✏️ 직접 입력'으로 적거나, 위치칸에 적고 '💾 이름 저장'을 누르면 내 장소로 저장돼요. '현재 위치'를 누르면 GPS로 1.5km 안의 가까운 장소를 찾아 원탭으로 태그할 수 있어요.",
+            "5)  ✅ 방문 기록 · 재방문 — '공식 20곳 방문 기록' 목록은 방문한 곳도 숨기지 않고 모두 보여 줘요. 스팟 이름을 탭하거나 '+1 방문'을 누르면 방문 횟수가 쌓이고(재방문 2회·3회…), '−'로 되돌릴 수 있어요. 현재 장소는 '➕ +1 방문' 버튼으로 바로 기록할 수 있어요.",
+            "6)  🗺 스팟 맵 — 맨 아래 '🗺 스팟 맵' 탭에서 공식·인기·내 장소를 지도 마커로 보고 방문 횟수를 색(파랑 미방문 · 민트 1회 · 골드 재방문 2+, 숫자 표시)으로 구분해요. 마커를 탭하면 🏷 태그로 쓰기 · +1 방문 · −1 · 삭제(내 장소)를 할 수 있어요.",
+            "7)  🎥 라이브 속도캠 — '측정 시작'을 누르면 화면 녹화 권한 확인 뒤 자동으로 화면 녹화가 시작되고(● REC 타이머, 30초 달성 시 강조), '측정 중지'를 누르면 갤러리(Movies/5G-SA-SNAP)에 MP4로 저장돼요.",
+            "8)  ▸ 접힌 패널 — '네트워크 상세' '수치·위치 직접 입력' '해시태그·멘션·스팟·채널별 팁'은 필요할 때만 펼쳐서 써요.",
+            "9)  🏷 자동 태그 — 필수 해시태그 #광고 #KT5G네트워크슬라이싱 #KT5G #KTSA와 @kt.corp가 저장·공유할 때마다 캡션에 자동으로 붙고 클립보드에도 복사돼요."
         ).joinToString("\n\n")
         MaterialAlertDialogBuilder(this)
             .setTitle("한눈에 보는 사용법")
@@ -577,133 +684,381 @@ class MainActivity : AppCompatActivity() {
         textAutoTags.text = "🏷 자동 태그 ON  ·  $tags  ·  $mention"
     }
 
+    // ------------------------------------------------------------ spots · custom places · visit records (v0.9.0)
+
+    private fun allPlaceItems(): List<PlaceItem> {
+        val list = ArrayList<PlaceItem>(Spots.ALL_PLACES.size + 4)
+        Spots.ALL.forEach { list.add(PlaceItem(it.name, it.lat, it.lng, PlaceKind.OFFICIAL)) }
+        Spots.POPULAR.forEach { list.add(PlaceItem(it.name, it.lat, it.lng, PlaceKind.POPULAR)) }
+        spotStore.getCustomSpots().forEach { list.add(PlaceItem(it.name, it.lat, it.lng, PlaceKind.CUSTOM)) }
+        return list
+    }
+
+    /** 공식 20곳 + 인기 15곳 + 내 장소(좌표 있는 곳) 중 현재 위치에서 가장 가까운 장소. */
+    private fun nearestPlace(lat: Double, lng: Double, maxMeters: Double = Spots.MATCH_RADIUS_METERS): Pair<PlaceItem, Double>? {
+        var best: Pair<PlaceItem, Double>? = null
+        for (p in allPlaceItems()) {
+            val plat = p.lat ?: continue
+            val plng = p.lng ?: continue
+            val d = Spots.distanceMeters(lat, lng, plat, plng)
+            if (best == null || d < best.second) best = p to d
+        }
+        return best?.takeIf { it.second <= maxMeters }
+    }
+
+    private fun refreshSpotUi() {
+        updateSpotButton()
+        updateSpotSummary()
+        if (::spotMapController.isInitialized) spotMapController.refresh()
+    }
+
     private fun updateSpotSummary() {
         val loc = editLocation.text.toString().trim()
-        val visited = visitedSpots()
-        val official = SPOTS.firstOrNull { it.name == loc }
-        val popular = Spots.POPULAR.firstOrNull { it.name == loc }
+        val item = allPlaceItems().firstOrNull { it.name == loc }
+        val record = spotStore.getRecord(loc)
+        val count = record?.count ?: 0
+        val visitSuffix = if (count > 0) " · ${count}회 방문" else " · 미방문"
         val status = when {
             loc.isEmpty() -> "미선택"
-            official != null && official.name in visited -> "$loc [공식 · 방문 완료]"
-            official != null -> "$loc [공식 · 미기록]"
-            popular != null -> "$loc [인기]"
-            else -> loc
+            item != null -> "$loc [${item.kind.label}$visitSuffix]"
+            else -> "$loc [직접 입력$visitSuffix]"
         }
         val fix = lastFix
         val hints = ArrayList<String>()
         if (fix != null) {
-            Spots.nearestOfficial(fix.latitude, fix.longitude)?.let {
-                hints.add("가까운 공식 ${it.first.name} (${Spots.formatDistance(it.second)})")
-            }
-            Spots.nearestPopular(fix.latitude, fix.longitude)?.let {
-                hints.add("가까운 인기 ${it.first.name} (${Spots.formatDistance(it.second)})")
+            nearestPlace(fix.latitude, fix.longitude)?.let {
+                hints.add("가까운 ${it.first.kind.label} ${it.first.name} (${Spots.formatDistance(it.second)})")
             }
         }
-        val done = visited.count { it in SPOT_NAMES }
+        val done = spotStore.officialCompletedCount(SPOT_NAMES)
+        val totalOfficial = spotStore.totalOfficialVisitCount(SPOT_NAMES)
+        val customCount = spotStore.getCustomSpots().size
         val sb = StringBuilder("현장 스팟  ·  $status")
         if (hints.isNotEmpty()) sb.append("\n· ").append(hints.joinToString("\n· "))
-        sb.append("\n· 공식 20곳 방문 기록  ·  완료 ${done}/20")
+        sb.append("\n· 공식 20곳 방문 기록  ·  완료 ${done}/20" + if (totalOfficial > done) " (총 ${totalOfficial}회)" else "")
+        sb.append("  ·  내 장소 ${customCount}곳")
         textSpotSummary.text = sb.toString()
     }
 
-    /** v0.8.2: 마지막 GPS 좌표에서 1.5km 안에 있는 가장 가까운 곳 (공식 20곳 + 인기 15곳) */
-    private fun nearestAnyPlaceMatch(): Pair<Spot, Double>? {
-        val fix = lastFix ?: return null
-        return Spots.nearestAny(fix.latitude, fix.longitude)
-    }
-
-    /** 목록에 보여 줄 라벨. 방문 기록이 있는 공식 스팟에는 ✓ 를 붙여 상태만 알려 줍니다. */
-    private fun placeLabel(spot: Spot, visited: Set<String>): String {
-        val prefix = if (spot.isOfficial) "[공식]" else "[인기]"
-        val mark = if (spot.isOfficial && spot.name in visited) " ✓" else ""
-        return "$prefix ${spot.name}$mark"
+    /** 목록에 보여 줄 라벨. 방문 횟수가 있으면 '· N회'를 붙입니다. */
+    private fun placeLabel(item: PlaceItem, records: Map<String, VisitRecord>): String {
+        val count = records[item.name]?.count ?: 0
+        return if (count > 0) "[${item.kind.label}] ${item.name} · ${count}회" else "[${item.kind.label}] ${item.name}"
     }
 
     /**
-     * v0.8.2: 지금 사진·HUD에 표시할 '장소 태그'만 고르는 단일 선택 목록 (공식 20곳 + 인기 15곳).
-     * 여기서 무엇을 골라도 방문 기록(visited_spots_v1)은 바뀌지 않습니다.
+     * v0.9.0: 지금 사진·HUD에 표시할 '장소 태그'만 고르는 단일 선택 목록
+     * (공식 20곳 + 인기 15곳 + 내 장소). 방문 기록은 바뀌지 않습니다.
+     * '✏️ 직접 입력'으로 호텔·건물 이름을 직접 적어 내 장소로 저장할 수 있습니다.
      */
     private fun showLocationTagPicker() {
-        val visited = visitedSpots()
-        val places = Spots.ALL_PLACES
-        val labels = places.map { placeLabel(it, visited) }.toTypedArray()
+        val records = spotStore.allRecords()
+        val items = allPlaceItems()
+        val labels = items.map { placeLabel(it, records) }.toTypedArray()
         val currentName = editLocation.text.toString().trim()
-        val checked = places.indexOfFirst { it.name == currentName }
-        val near = nearestAnyPlaceMatch()
+        val checked = items.indexOfFirst { it.name == currentName }
+        val near = lastFix?.let { nearestPlace(it.latitude, it.longitude) }
+        val customCount = items.count { it.kind == PlaceKind.CUSTOM }
         val title = buildString {
-            append("🏷 현재 장소 태그 선택\n공식 20곳 + 인기 15곳 · 방문 기록은 바뀌지 않아요")
+            append("🏷 현재 장소 태그 선택\n공식 20곳 + 인기 15곳 + 내 장소 ${customCount}곳 · 방문 기록은 바뀌지 않아요")
             if (near != null) {
-                append("\n가까운 추천: ${placeLabel(near.first, visited)} (${Spots.formatDistance(near.second)})")
+                append("\n가까운 추천: ${placeLabel(near.first, records)} (${Spots.formatDistance(near.second)})")
             }
         }
         val builder = MaterialAlertDialogBuilder(this)
             .setTitle(title)
             .setSingleChoiceItems(labels, checked) { dialog, which ->
-                applyLocationTag(places[which])
+                applyLocationTag(items[which].name)
                 dialog.dismiss()
             }
             .setNegativeButton("닫기", null)
+            .setPositiveButton("✏️ 직접 입력") { _, _ ->
+                openCustomPlaceDialog(prefill = currentName.ifEmpty { null })
+            }
         if (near != null) {
-            builder.setNeutralButton("가까운 추천 적용") { _, _ -> applyLocationTag(near.first) }
+            builder.setNeutralButton("가까운 추천 적용") { _, _ -> applyLocationTag(near.first.name) }
         }
         builder.show()
     }
 
-    /** 장소 태그만 바꿉니다. 방문 기록(visited_spots_v1)은 건드리지 않습니다. */
-    private fun applyLocationTag(spot: Spot) {
-        val visited = visitedSpots()
-        editLocation.setText(spot.name)
+    /** 장소 태그만 바꿉니다. 방문 기록은 건드리지 않습니다. */
+    private fun applyLocationTag(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        editLocation.setText(clean)
         updateSpotSummary()
         updateHud()
-        val msg = if (spot.isOfficial && spot.name in visited) {
-            "장소 태그: ${spot.name} (방문 기록 유지)"
-        } else {
-            "장소 태그: ${spot.name}"
-        }
-        toast(msg)
+        val item = allPlaceItems().firstOrNull { it.name == clean }
+        val rec = spotStore.getRecord(clean)
+        val kind = item?.let { "[${it.kind.label}] " } ?: ""
+        val visit = if (rec != null && rec.count > 0) " · ${rec.count}회 방문 기록" else ""
+        toast("장소 태그: $kind$clean$visit")
     }
 
     /**
-     * v0.8.2: 공식 20곳 '방문 기록'만 체크하는 다중 선택 목록.
-     * 체크/해제는 visited_spots_v1만 바꾸고 사진·HUD의 현재 장소 태그(editLocation)는 바꾸지 않습니다.
+     * v0.9.0: 장소명 직접 입력 다이얼로그.
+     * 주소 대신 호텔·건물·가게 이름을 그대로 적어 HUD에 표시하고, 체크하면 '내 장소'로 저장합니다.
+     * 현재 위치 좌표(lastFix)가 있으면 함께 저장해 스팟 맵에 마커로 표시됩니다.
      */
-    private fun showOfficialSpotChecklist() {
-        val working = visitedSpots().toMutableSet()
-        val checked = BooleanArray(SPOTS.size) { SPOTS[it].name in working }
-        fun titleFor(count: Int) =
-            "✅ 공식 20곳 방문 기록 · 완료 ${count}/20\n(현재 사진 위치 태그는 바뀌지 않아요)"
-        var dialogRef: AlertDialog? = null
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(titleFor(working.count { it in SPOT_NAMES }))
-            .setMultiChoiceItems(SPOT_NAMES.toTypedArray(), checked) { _, which, isChecked ->
-                val spot = SPOT_NAMES[which]
-                if (isChecked) working.add(spot) else working.remove(spot)
-                saveVisitedSpots(working)
-                dialogRef?.setTitle(titleFor(working.count { it in SPOT_NAMES }))
+    private fun openCustomPlaceDialog(prefill: String? = null, onSaved: ((String) -> Unit)? = null) {
+        val dp = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (4 * dp).toInt(), (20 * dp).toInt(), 0)
+        }
+        val note = TextView(this).apply {
+            text = "주소 대신 호텔·건물·가게 이름을 적으면 그 이름이 HUD와 사진에 그대로 표시돼요."
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+        }
+        val edit = EditText(this).apply {
+            hint = "예) 르메르디앙 서울 명동, 스타벅스 을지로점"
+            setText(prefill ?: "")
+            setSelection(text.length)
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+        }
+        val check = CheckBox(this).apply {
+            text = "내 장소 목록에 저장(지도 표시)"
+            isChecked = true
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 13f
+        }
+        val fix = lastFix
+        val coordNote = TextView(this).apply {
+            text = if (fix != null) "📍 현재 좌표가 함께 저장돼 스팟 맵에 표시돼요."
+            else "📍 지금은 좌표가 없어 목록에만 저장돼요. '현재 위치'를 누른 뒤 저장하면 지도에도 표시돼요."
+            textSize = 11f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+        }
+        container.addView(note)
+        container.addView(
+            edit,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (8 * dp).toInt()
             }
-            .setPositiveButton("닫기", null)
+        )
+        container.addView(
+            check,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (6 * dp).toInt()
+            }
+        )
+        container.addView(
+            coordNote,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (2 * dp).toInt()
+            }
+        )
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("✏️ 장소명 직접 입력")
+            .setView(container)
+            .setPositiveButton("적용", null)
+            .setNegativeButton("취소", null)
             .create()
-        dialogRef = dialog
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = edit.text.toString().trim()
+                if (name.isEmpty()) {
+                    edit.error = "장소명을 입력해 주세요"
+                    toast("장소명을 먼저 입력해 주세요")
+                    return@setOnClickListener
+                }
+                applyLocationTag(name)
+                var message = "장소 태그: $name"
+                if (check.isChecked) {
+                    if (Spots.ALL_PLACES.any { it.name == name }) {
+                        message = "장소 태그: $name (이미 공식·인기 장소 목록에 있어요)"
+                    } else {
+                        val curFix = lastFix
+                        spotStore.addOrUpdateCustomSpot(name, curFix?.latitude, curFix?.longitude)
+                        message = if (curFix != null) "장소 태그: $name · 내 장소에 저장(지도 표시)"
+                        else "장소 태그: $name · 내 장소에 저장(좌표 없음)"
+                        refreshSpotUi()
+                        onSaved?.invoke(name)
+                    }
+                } else {
+                    refreshSpotUi()
+                }
+                toast(message)
+                dialog.dismiss()
+            }
+        }
         dialog.show()
     }
 
-    private fun visitedSpots(): MutableSet<String> {
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        return (prefs.getStringSet(KEY_VISITED_SPOTS, emptySet()) ?: emptySet()).toMutableSet()
+    /** 수치 패널의 '💾 이름 저장' — editLocation 에 적은 이름을 내 장소로 저장합니다. */
+    private fun saveCurrentLocationName() {
+        val loc = editLocation.text.toString().trim()
+        if (loc.isEmpty()) {
+            toast("먼저 장소명을 입력하거나 '현재 위치'를 눌러 주세요")
+            return
+        }
+        if (Spots.ALL_PLACES.any { it.name == loc }) {
+            toast("이미 공식·인기 장소 목록에 있는 이름이에요")
+            updateSpotSummary()
+            return
+        }
+        val fix = lastFix
+        spotStore.addOrUpdateCustomSpot(loc, fix?.latitude, fix?.longitude)
+        refreshSpotUi()
+        toast(if (fix != null) "내 장소에 저장했습니다: $loc (지도 표시)" else "내 장소에 저장했습니다: $loc (좌표 없음)")
     }
 
-    private fun saveVisitedSpots(spots: Set<String>) {
-        val valid = HashSet(spots.filter { it in SPOT_NAMES })
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-            .putStringSet(KEY_VISITED_SPOTS, valid)
-            .apply()
-        updateSpotButton()
-        updateSpotSummary()
+    /** 수치 패널의 '➕ +1 방문' — 지금 장소 태그(editLocation)의 방문 횟수를 +1 합니다. */
+    private fun logVisitForCurrentLocation() {
+        val loc = editLocation.text.toString().trim()
+        if (loc.isEmpty()) {
+            toast("방문 기록을 남길 장소가 없어요. '🏷 장소 선택'이나 '✏️ 직접 입력'으로 먼저 정해 주세요")
+            return
+        }
+        val rec = spotStore.incrementVisit(loc)
+        refreshSpotUi()
+        val item = allPlaceItems().firstOrNull { it.name == loc }
+        val label = if (item != null) "[${item.kind.label}] $loc" else loc
+        toast("$label 방문 기록 +1 · 총 ${rec?.count ?: 1}회")
+    }
+
+    /**
+     * v0.9.0: 공식 20곳 '방문 기록' 목록. 방문한 곳도 숨기지 않고 모두 보여 주며,
+     * 각 줄에서 +1 방문(재방문 횟수 쌓기) · −(되돌리기)를 할 수 있습니다.
+     * 사진·HUD의 현재 장소 태그(editLocation)는 바꾸지 않습니다.
+     */
+    private fun showOfficialSpotChecklist() {
+        val dp = resources.displayMetrics.density
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((6 * dp).toInt(), (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt())
+        }
+        scroll.addView(list)
+        scroll.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.heightPixels * 0.58f).toInt()
+        )
+
+        var dialog: AlertDialog? = null
+        fun titleText(): String {
+            val done = spotStore.officialCompletedCount(SPOT_NAMES)
+            val total = spotStore.totalOfficialVisitCount(SPOT_NAMES)
+            return "✅ 공식 20곳 방문 기록 · 완료 ${done}/20" + if (total > done) " (총 ${total}회)" else ""
+        }
+        fun render() {
+            list.removeAllViews()
+            val records = spotStore.allRecords()
+            val hint = TextView(this).apply {
+                text = "이름을 탭하거나 '+1 방문'으로 재방문을 쌓고, '−'로 되돌려요. 현재 사진 위치 태그는 바뀌지 않아요."
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+                setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt())
+            }
+            list.addView(hint)
+            for (name in SPOT_NAMES) {
+                val rec = records[name]
+                val count = rec?.count ?: 0
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((6 * dp).toInt(), (5 * dp).toInt(), 0, (5 * dp).toInt())
+                }
+                val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val tvName = TextView(this).apply {
+                    text = name
+                    textSize = 14f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    setTypeface(null, Typeface.BOLD)
+                }
+                val tvStatus = TextView(this).apply {
+                    text = SpotStore.formatVisitShort(rec)
+                    textSize = 11f
+                    setTextColor(
+                        when {
+                            count >= 2 -> 0xFFFFB020.toInt()
+                            count == 1 -> 0xFF2BD98A.toInt()
+                            else -> ContextCompat.getColor(this@MainActivity, R.color.muted)
+                        }
+                    )
+                }
+                texts.addView(tvName)
+                texts.addView(tvStatus)
+                texts.setOnClickListener {
+                    spotStore.incrementVisit(name)
+                    refreshSpotUi()
+                    dialog?.setTitle(titleText())
+                    render()
+                }
+
+                val btnMinus = TextView(this).apply {
+                    text = "−"
+                    gravity = Gravity.CENTER
+                    textSize = 17f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
+                    alpha = if (count >= 1) 1f else 0.35f
+                    isEnabled = count >= 1
+                    layoutParams = LinearLayout.LayoutParams((38 * dp).toInt(), (38 * dp).toInt()).apply {
+                        marginStart = (4 * dp).toInt()
+                    }
+                    setOnClickListener {
+                        spotStore.decrementVisit(name)
+                        refreshSpotUi()
+                        dialog?.setTitle(titleText())
+                        render()
+                    }
+                }
+                val btnPlus = TextView(this).apply {
+                    text = "+1 방문"
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent))
+                    background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input)
+                    setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (38 * dp).toInt()).apply {
+                        marginStart = (6 * dp).toInt()
+                    }
+                    setOnClickListener {
+                        spotStore.incrementVisit(name)
+                        refreshSpotUi()
+                        dialog?.setTitle(titleText())
+                        render()
+                    }
+                }
+                row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(btnMinus)
+                row.addView(btnPlus)
+                list.addView(row)
+                list.addView(
+                    View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+                        setBackgroundColor(0xFF1E2635.toInt())
+                    }
+                )
+            }
+        }
+        render()
+
+        dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(titleText())
+            .setView(scroll)
+            .setPositiveButton("닫기", null)
+            .create()
+        dialog.show()
     }
 
     private fun updateSpotButton() {
-        val done = visitedSpots().count { it in SPOT_NAMES }
-        btnSpotChecklist.text = "✅ 공식 20곳 방문 기록 · 완료 ${done}/20"
+        val done = spotStore.officialCompletedCount(SPOT_NAMES)
+        val total = spotStore.totalOfficialVisitCount(SPOT_NAMES)
+        btnSpotChecklist.text = if (total > done) {
+            "✅ 공식 20곳 방문 기록 · 완료 ${done}/20 (총 ${total}회)"
+        } else {
+            "✅ 공식 20곳 방문 기록 · 완료 ${done}/20"
+        }
     }
 
     private fun toggleTips() {
@@ -946,7 +1301,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             btnRetake.text = "🔄  다시 찍기"
             saveHint.text = if (resultPhoto) {
-                "💡 '🔄 다시 찍기'로 바로 재촬영하거나, '💾 갤러리에 저장'으로 앨범(Pictures/5G-SA-SNAP)에 저장하세요."
+                "💡 '🔄 다시 찍기'로 재촬영하거나 '💾 갤러리에 저장'. 방문 기록은 '➕ +1 방문' 버튼이나 🗺 스팟 맵에서 남겨요."
             } else {
                 "💡 촬영·선택한 사진은 '갤러리에 저장'을 누르면 앨범(Pictures/5G-SA-SNAP)에 저장돼요."
             }
@@ -1204,7 +1559,7 @@ class MainActivity : AppCompatActivity() {
         fetchLocation(silent = false)
     }
 
-    private fun fetchLocation(silent: Boolean) {
+    private fun fetchLocation(silent: Boolean, autoFillTag: Boolean = true) {
         if (!LocationHelper.hasPermission(this)) return
         locationJob?.cancel()
         btnLocate.isEnabled = false
@@ -1215,24 +1570,27 @@ class MainActivity : AppCompatActivity() {
                 if (place != null) {
                     lastFix = place
                     updateSpotSummary()
-                    // v0.8.2: 공식 20곳 + 인기 15곳 중 가장 가까운 '장소 태그' 후보
-                    val match = Spots.nearestAny(place.latitude, place.longitude)
-                    if (match != null) {
-                        // v0.8.0: GPS 자동 매칭 — 1.5km 안에 가까운 곳이 있으면 제안/자동 적용 (태그만, 방문 기록은 안 바꿈)
-                        if (silent) {
-                            if (editLocation.text.isNullOrBlank()) {
-                                editLocation.setText(match.first.name)
-                                updateSpotSummary()
-                                updateHud()
+                    if (::spotMapController.isInitialized) spotMapController.onFixUpdated(place.latitude, place.longitude)
+                    if (autoFillTag) {
+                        // v0.9.0: 공식 20곳 + 인기 15곳 + 내 장소 중 가장 가까운 '장소 태그' 후보
+                        val match = nearestPlace(place.latitude, place.longitude)
+                        if (match != null) {
+                            // GPS 자동 매칭 — 1.5km 안에 가까운 곳이 있으면 제안/자동 적용 (태그만, 방문 기록은 안 바꿈)
+                            if (silent) {
+                                if (editLocation.text.isNullOrBlank()) {
+                                    editLocation.setText(match.first.name)
+                                    updateSpotSummary()
+                                    updateHud()
+                                }
+                            } else {
+                                showNearbySpotDialog(place, match)
                             }
                         } else {
-                            showNearbySpotDialog(place, match)
+                            editLocation.setText(place.address)
+                            updateSpotSummary()
+                            updateHud()
+                            if (!silent) toast("현재 위치를 입력했습니다")
                         }
-                    } else {
-                        editLocation.setText(place.address)
-                        updateSpotSummary()
-                        updateHud()
-                        if (!silent) toast("현재 위치를 입력했습니다")
                     }
                 } else if (!silent) {
                     toast("위치를 확인하지 못했습니다. 위치 서비스를 켜 주세요")
@@ -1248,23 +1606,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** v0.8.2: 현재 위치 1.5km 안에 공식·인기 장소가 있으면 '장소 태그' 설정만 제안합니다. 방문 기록은 체크리스트에서만 바뀝니다. */
-    private fun showNearbySpotDialog(place: LocationHelper.Place, match: Pair<Spot, Double>) {
-        val (spot, dist) = match
+    /** v0.9.0: 현재 위치 1.5km 안에 공식·인기·내 장소가 있으면 '장소 태그' 설정만 제안합니다. 방문 기록은 체크리스트·지도·+1 방문 버튼에서 따로 남겨요. */
+    private fun showNearbySpotDialog(place: LocationHelper.Place, match: Pair<PlaceItem, Double>) {
+        val (item, dist) = match
         val distText = Spots.formatDistance(dist)
-        val kind = if (spot.isOfficial) "지정 스팟" else "인기 장소"
-        val visited = visitedSpots()
-        val recordLine = if (spot.isOfficial && spot.name in visited) "\n(이미 공식 20곳 방문 기록에 체크돼 있어요)" else ""
+        val kind = when (item.kind) {
+            PlaceKind.OFFICIAL -> "지정 스팟"
+            PlaceKind.POPULAR -> "인기 장소"
+            PlaceKind.CUSTOM -> "내 장소"
+        }
+        val rec = spotStore.getRecord(item.name)
+        val recordLine = if (rec != null && rec.count > 0) {
+            "\n(방문 기록 ${rec.count}회 · ${SpotStore.formatVisitShort(rec)})"
+        } else ""
         MaterialAlertDialogBuilder(this)
             .setTitle("📍 ${kind} 근처예요")
             .setMessage(
-                "현재 위치가 ${kind} '${spot.name}'에서 약 ${distText} 떨어져 있어요.$recordLine\n\n" +
-                    "• 장소 태그로 설정 → HUD에 '${spot.name}' 표시 (방문 기록은 그대로)\n" +
+                "현재 위치가 ${kind} '${item.name}'에서 약 ${distText} 떨어져 있어요.$recordLine\n\n" +
+                    "• 장소 태그로 설정 → HUD에 '${item.name}' 표시 (방문 기록은 그대로)\n" +
                     "• 주소 그대로 → GPS 주소 '${place.address}' 표시\n\n" +
-                    "공식 20곳 방문 기록은 '✅ 공식 20곳 방문 기록' 버튼에서 따로 체크해요."
+                    "방문 기록은 '✅ 공식 20곳 방문 기록' 목록이나 '➕ +1 방문' 버튼, 🗺 스팟 맵에서 남겨요."
             )
             .setPositiveButton("장소 태그로 설정") { _, _ ->
-                applyLocationTag(spot)
+                applyLocationTag(item.name)
             }
             .setNegativeButton("주소 그대로") { _, _ ->
                 editLocation.setText(place.address)
